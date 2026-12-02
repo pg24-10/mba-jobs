@@ -139,6 +139,10 @@ def import_decisions(path):
 
 # ------------------------------------------------------------------ open the chosen ones
 
+EMPTY_TRIES = 3       # a job whose page has no description this many times is given up on
+EMPTY_RUN_STOP = 10   # this many empty pages in a row = LinkedIn is throttling; stop and rest
+
+
 def fill_details(db, limit=None, log=print, batch=25):
     """Open the "open" jobs not filled yet, add their page details, save in batches.
     Stops (keeping everything saved) when LinkedIn blocks or the internet stays down."""
@@ -167,6 +171,7 @@ def fill_details(db, limit=None, log=print, batch=25):
         raws.clear()
         done.clear()
 
+    empty_run = 0                                   # pages in a row with no description
     for i in todo:
         try:
             info = li.detail(i)
@@ -174,16 +179,28 @@ def fill_details(db, limit=None, log=print, batch=25):
             stopped = f"{type(e).__name__}: {e}"
             log(f"  stopped: {stopped}. Run fill-details again later; it carries on from here.")
             break
+        opened += 1
+        if info and not info.get("description"):
+            # LinkedIn served a cut-down page (it does this when it is throttling us).
+            # Leave the job unfilled so a later run tries again; give up after a few tries.
+            tries = d[i].get("empty_tries", 0) + 1
+            done[i] = {"empty_tries": tries} | ({"filled": "no description"} if tries >= EMPTY_TRIES else {})
+            empty_run += 1
+            if empty_run >= EMPTY_RUN_STOP:
+                stopped = f"Blocked: {empty_run} pages in a row came back with no description"
+                log(f"  stopped: {stopped}. Run fill-details again later; it carries on from here.")
+                break
+            continue
+        empty_run = 0
         card = q[i]
         raw = to_raw(card, info)
         raw["search_city"] = card.get("search_city")
         raws.append(raw)
         done[i] = {"filled": _now() if info else "no page"}
-        opened += 1
         if len(raws) >= batch:
             flush()
             log(f"  {opened}/{len(todo)} opened ({li.requests} requests, {li.blocks} push-backs)")
-    if raws:
+    if raws or done:
         flush()
     log(f"fill-details: {opened} opened, {len(todo) - opened} left")
     return {"opened": opened, "left": len(todo) - opened, "stopped": stopped}

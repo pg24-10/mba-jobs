@@ -151,3 +151,38 @@ def test_pages_rests_after_a_block_and_finishes(tri, monkeypatch):
     monkeypatch.setattr(triage, "fill_details", fill)
     assert auto.pages(None, log=lambda *a: None, sleep=sleeps.append)
     assert sleeps == [auto.SESSION_REST] and len(calls) == 2
+
+
+def test_fill_details_retries_pages_with_no_description(tri, monkeypatch):
+    triage.queue_cards([{"id": "1", "title": "Product Manager", "company": "Acme"},
+                        {"id": "2", "title": "Strategy Manager", "company": "Acme"}])
+    triage.update_decisions({"1": {"decision": "open"}, "2": {"decision": "open"}})
+
+    class Thin(_LI):
+        def detail(self, i):
+            return {"description": "" if i == "2" else "d"}
+    monkeypatch.setattr("collector.sources.linkedin.LinkedIn", Thin)
+    monkeypatch.setattr(pipeline, "load_isb", lambda db: pipeline.IsbMatcher([]))
+    monkeypatch.setattr(pipeline, "save", lambda db, rows, src, log: [])
+    monkeypatch.setattr(pipeline, "write_inbox", lambda items: None)
+    for n in range(1, triage.EMPTY_TRIES + 1):
+        triage.fill_details(None, log=lambda *a: None)
+        d = triage.load_decisions()
+        assert d["1"].get("filled") and d["2"]["empty_tries"] == n
+        assert bool(d["2"].get("filled")) == (n == triage.EMPTY_TRIES)
+    assert d["2"]["filled"] == "no description"
+
+
+def test_fill_details_stops_on_a_run_of_empty_pages(tri, monkeypatch):
+    ids = [str(i) for i in range(triage.EMPTY_RUN_STOP + 5)]
+    triage.queue_cards([{"id": i, "title": "Product Manager", "company": "Acme"} for i in ids])
+    triage.update_decisions({i: {"decision": "open"} for i in ids})
+
+    class Thin(_LI):
+        def detail(self, i):
+            return {"description": ""}
+    monkeypatch.setattr("collector.sources.linkedin.LinkedIn", Thin)
+    monkeypatch.setattr(pipeline, "load_isb", lambda db: pipeline.IsbMatcher([]))
+    result = triage.fill_details(None, log=lambda *a: None)
+    assert result["stopped"] and result["opened"] == triage.EMPTY_RUN_STOP
+    assert not any(v.get("filled") for v in triage.load_decisions().values())
