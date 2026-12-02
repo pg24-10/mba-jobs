@@ -46,6 +46,9 @@ linkedin:
   # after each push-back (429/999, or LinkedIn going quiet) rest this many minutes;
   # once all are used the step stops and the backfill retries it an hour later
   block_rests_minutes: [5, 5, 10, 10, 20, 20, 30, 30]
+  # a single 429/999 is first retried after these short waits (seconds); LinkedIn
+  # sometimes refuses ~1 request in 3 at random. Only after these is it a push-back.
+  quick_retry_seconds: [15, 30, 60]
   slow_after_block_requests: 100  # after a push-back, stay at double the delay this many requests
   rest_every_requests: 250      # and a break every 250 requests, before LinkedIn asks for one
   rest_minutes: 5

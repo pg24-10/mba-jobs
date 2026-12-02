@@ -60,15 +60,36 @@ def test_rest_schedule_then_blocked(monkeypatch):
     li = _client(monkeypatch, [_429()] * 9, {"now": True})
     monkeypatch.setattr(li_mod.time, "sleep", lambda s: rests.append(s))
     li.block_rests = [m * 60 for m in (5, 5, 10, 10, 20, 20, 30, 30)]
+    li.quick_retries = []
     with pytest.raises(li_mod.Blocked):
         li._get("u")
     long_rests = [r / 60 for r in rests if r >= 60]
     assert long_rests == [5, 5, 10, 10, 20, 20, 30, 30]
 
 
+def test_one_off_429_is_retried_without_a_push_back(monkeypatch):
+    li = _client(monkeypatch, [_429(), _Resp()], {"now": True})
+    li.quick_retries = [15, 30, 60]
+    assert li._get("u") == "<li>ok</li>"
+    assert li.blocks == 0 and li.wait == li.delay
+
+
+def test_429s_past_the_short_retries_count_as_a_push_back(monkeypatch):
+    waits = []
+    li = _client(monkeypatch, [_429()] * 4 + [_Resp()], {"now": True})
+    monkeypatch.setattr(li_mod.time, "sleep", waits.append)
+    li.quick_retries = [15, 30, 60]
+    li.block_rests = [5 * 60]
+    assert li._get("u") == "<li>ok</li>"
+    assert li.blocks == 1
+    assert [w for w in waits if 10 < w < 100] and 300 in waits   # 3 short waits, then the 5-min rest
+    assert len([w for w in waits if 10 < w < 100]) == 3
+
+
 def test_slower_pace_held_after_push_back(monkeypatch):
     li = _client(monkeypatch, [_429()] + [_Resp()] * 5, {"now": True})
     li.slow_for = 3
+    li.quick_retries = []
     for _ in range(3):                        # the push-back plus 3 good answers
         li._get("u")
     assert li.wait == li.delay * 2            # still held

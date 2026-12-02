@@ -1,8 +1,11 @@
 """LinkedIn, public guest pages only. No login, no cookies, no Voyager API.
 
 Pacing: 2-3 s between requests with jitter, never under 1.5 s, and a short
-break every few hundred requests. A 429/999 (or LinkedIn going quiet while the
-internet is up) rests for the next entry in `block_rests_minutes` (5, 5, 10, 10,
+break every few hundred requests. A single 429/999 is first tried again after a
+short wait (15, 30, 60 s by default): LinkedIn sometimes refuses about 1 request
+in 3 at random while letting the next one through (seen on campus Wi-Fi, 28 Nov
+2026). Only when those retries are used up does it count as a push-back. A
+push-back (or LinkedIn going quiet while the internet is up) rests for the next entry in `block_rests_minutes` (5, 5, 10, 10,
 20, 20, 30, 30) and keeps a doubled delay for a while; once the rests run out the
 run raises Blocked so the caller can mark LinkedIn "pending" (keeping the jobs
 finished so far).
@@ -80,6 +83,8 @@ class LinkedIn:
         rests = os.environ.get("LINKEDIN_BLOCK_RESTS_MINUTES")
         rests = [m for m in rests.split(",") if m.strip()] if rests else s.get("block_rests_minutes", [5, 10, 20])
         self.block_rests = [float(m) * 60 for m in rests]
+        # short waits (seconds) before retrying a one-off 429/999; after these, a real push-back
+        self.quick_retries = [float(x) for x in s.get("quick_retry_seconds", [15, 30, 60])]
         self.slow_for = int(s.get("slow_after_block_requests", 100))
         self.slow_left = 0
         self.rest_every = int(s.get("rest_every_requests", 0))
@@ -108,6 +113,7 @@ class LinkedIn:
         A network drop waits for the internet; if it stays down, raises NetworkDown
         (never a silent "no results"). LinkedIn going quiet counts as a push-back."""
         timeouts = 0
+        quick = 0                                             # short retries used on this request
         while True:
             self._time_left()
             pause = max(self.min_delay, self.wait + random.uniform(-0.5, 0.8))
@@ -135,6 +141,14 @@ class LinkedIn:
                 self._push_back("no answer")
                 continue
             if r.status_code in (429, 999):
+                if quick < len(self.quick_retries):
+                    wait = self.quick_retries[quick] + random.uniform(0, 5)
+                    quick += 1
+                    self._time_left(wait)
+                    self.log(f"  linkedin said {r.status_code}; trying again in {wait:.0f}s")
+                    time.sleep(wait)
+                    continue
+                quick = 0
                 self._push_back(r.status_code)
                 continue
             if "authwall" in r.url:
