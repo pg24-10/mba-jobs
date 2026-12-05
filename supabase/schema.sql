@@ -83,7 +83,7 @@ create table if not exists public.runs (
   started_at      timestamptz not null default now(),
   finished_at     timestamptz,
   machine         text not null,            -- github / mac
-  source          text not null,            -- linkedin / indeed / naukri / ats / iimjobs / linkedin_companies
+  source          text not null,            -- linkedin / indeed / naukri / ats / iimjobs / weekday / linkedin_companies
   window_start    timestamptz,
   jobs_found      integer default 0,
   jobs_new        integer default 0,

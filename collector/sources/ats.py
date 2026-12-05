@@ -1,9 +1,10 @@
-"""Company career pages on Greenhouse, Lever, Ashby, Workday and Oracle (the public
+"""Company career pages on Greenhouse, Lever, Ashby, Workable, Workday and Oracle (the public
 JSON their own careers pages load; no login, no keys).
 
 Each company in `companies` with ats_type + ats_token is fetched once per run;
 only India (or remote-India) jobs inside the window are kept. Tokens:
   greenhouse / lever / ashby   board name, e.g. "okta"
+  workable                     account name, e.g. "weekday-1" (apply.workable.com/weekday-1)
   workday                      "<tenant>.<wdN>|<site>", e.g. "diageo.wd3|Diageo_Careers"
   oracle                       "<host>|<site number>", e.g. "eofh.fa.em2.oraclecloud.com|CX_3001"
   site                         the careers site's host (see careers_site.py)
@@ -16,6 +17,7 @@ for details (see `big_board_title_words` in filters.yaml).
 
 import html
 import re
+import unicodedata
 import time
 from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qs, unquote, urlparse
@@ -35,7 +37,16 @@ URLS = {
     "greenhouse": "https://boards-api.greenhouse.io/v1/boards/{token}/jobs?content=true",
     "lever": "https://api.lever.co/v0/postings/{token}?mode=json",
     "ashby": "https://api.ashbyhq.com/posting-api/job-board/{token}?includeCompensation=true",
+    "workable": "https://apply.workable.com/api/v1/widget/accounts/{token}?details=true",
 }
+
+# Weekday (weekday.works) posts its clients' roles on its own Workable board without
+# naming the client. Those are saved as "Confidential (via Weekday)" (flagged as an
+# agency, like other confidential posts) and never merged with each other; its
+# "AI Training" department is data-labelling gig work, skipped.
+WEEKDAY_WORKABLE = "weekday-1"
+_MIN_YEARS = re.compile(r"Experience:\s*(\d+)\s*\+?\s*(?:-\s*(\d+)\s*)?(?:yrs|years)", re.I)
+_LPA = re.compile(r"INR\s*([\d.]+)\s*(?:-|to)\s*([\d.]+)\s*LPA", re.I)
 
 INDIA_WORDS = ["india", "bangalore", "bengaluru", "mumbai", "delhi", "gurugram", "gurgaon",
                "noida", "hyderabad", "pune", "chennai", "kolkata"]
@@ -61,6 +72,8 @@ def board_from_url(url):
         return "lever", parts[0]
     if host == "jobs.ashbyhq.com" and parts:
         return "ashby", unquote(parts[0])
+    if host == "apply.workable.com" and parts and parts[0] not in ("j", "api"):
+        return "workable", parts[0]                  # /j/<code> links do not name the account
     m = re.fullmatch(r"([a-z0-9-]+)\.(wd\d+)\.myworkdayjobs\.com", host)
     if m and parts:
         site = parts[1] if re.fullmatch(r"[a-z]{2}(-[A-Za-z]{2})?", parts[0]) and len(parts) > 1 else parts[0]
@@ -118,6 +131,11 @@ def _plain(fragment):
     return re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", fragment or ""))).strip()
 
 
+def _nfkc_plain(fragment):
+    """Workable descriptions often use Unicode bold letters ("𝗦𝗮𝗹𝗮𝗿𝘆"); NFKC turns them into plain ones."""
+    return _plain(unicodedata.normalize("NFKC", fragment or ""))
+
+
 def _when(value):
     if value is None:
         return None
@@ -128,6 +146,28 @@ def _when(value):
     except ValueError:
         return None
     return when if when.tzinfo else when.replace(tzinfo=timezone.utc)   # Workday / Oracle send plain dates
+
+
+def _weekday_board(found):
+    """Weekday's Workable board: name the employer, read the pay, skip the gig work and
+    titles unlike the searches (the board is mostly engineering roles)."""
+    for j in found:
+        dept = j.pop("department", "")
+        if "ai training" in dept.lower() or not big_board_title_ok(j["title"]):
+            continue                                 # 800+ India roles, mostly engineering
+        if "internal" not in dept.lower():           # a client's role, client not named
+            j["company"] = "Confidential (via Weekday)"
+            j["dedupe_extra"] = j["_id"]
+        else:
+            j["company"] = "Weekday"
+        m = _LPA.search(j.get("description") or "")
+        if m:
+            j["salary_min_lpa"], j["salary_max_lpa"] = float(m.group(1)), float(m.group(2))
+        m = _MIN_YEARS.search(j.get("description") or "")       # "Min Experience: 1+ years"
+        if m:
+            j["experience_min"] = int(m.group(1))
+            j["experience_max"] = int(m.group(2)) if m.group(2) else None
+        yield j
 
 
 class ATS:
@@ -196,6 +236,8 @@ class ATS:
             if data is None:
                 return []
             found = self._parse(ats_type, data)
+            if ats_type == "workable" and token == WEEKDAY_WORKABLE:
+                found = _weekday_board(found)
         jobs = []
         for j in found:
             if not in_india(j["location"]):
@@ -203,7 +245,7 @@ class ATS:
             posted = _when(j.pop("_when"))
             if posted and since and posted < since:
                 continue
-            j.update(source="ats", company=company,
+            j.update(source="ats", company=j.pop("company", None) or company,
                      posted_at=posted.isoformat() if posted else None,
                      source_id=f"{ats_type}:{token}:{j.pop('_id')}",
                      apply_on_company_site=True)
@@ -310,6 +352,19 @@ class ATS:
                        "employment_type": j.get("employmentType"),
                        "work_mode_hint": "remote" if j.get("isRemote") else j.get("workplaceType"),
                        "description": j.get("descriptionPlain")}
+
+        elif ats_type == "workable":
+            for j in data.get("jobs", []):
+                where = j.get("locations") or [{}]
+                loc = where[0] if where else {}
+                place = ", ".join(x for x in (loc.get("city") or j.get("city"), loc.get("region") or j.get("state"),
+                                              loc.get("country") or j.get("country")) if x)
+                yield {"_id": j.get("shortcode"), "_when": j.get("published_on") or j.get("created_at"),
+                       "title": (j.get("title") or "").strip(), "url": j.get("url") or j.get("application_url"),
+                       "location": place, "employment_type": j.get("employment_type"),
+                       "work_mode_hint": "remote" if j.get("telecommuting") else None,
+                       "department": j.get("department") or "",
+                       "description": _nfkc_plain(j.get("description"))}
 
     def discover(self, company_key, name):
         """Guess a board token from the company name and see if it answers.

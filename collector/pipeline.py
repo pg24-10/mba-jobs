@@ -14,6 +14,7 @@ from .companies import IsbMatcher
 from .settings import INBOX, LOGS, STATE, config, machine
 from .sources import ats as ats_source
 from .sources import iimjobs as iimjobs_source
+from .sources import weekday as weekday_source
 from .sources import Blocked, TimeUp, jobspy_sources
 from .sources.linkedin import LinkedIn, to_raw as linkedin_raw
 from .text import (big_board_title_ok, city_of, company_key, excluded_by, experience_range, fold,
@@ -104,17 +105,18 @@ def normalize(raw, isb):
 
     key = company_key(company)
     show_isb = config("settings").get("show_past_isb_recruiter", True)
+    extra = f"|{raw['dedupe_extra']}" if raw.get("dedupe_extra") else ""   # never merge (unnamed employers)
     return {
-        "dedupe_key": f"{key}|{title_key(title)}|{fold(city or '')}",
+        "dedupe_key": f"{key}|{title_key(title)}|{fold(city or '')}{extra}",
         "title": title,
         "company": company,
         "company_key": key,
         "location_city": city,
         "location_raw": location or None,
         "work_mode": work_mode,
-        "source_links": [raw["url"]] if raw.get("url") else [],
+        "source_links": list(dict.fromkeys(filter(None, [raw.get("url")] + list(raw.get("extra_links") or [])))),
         "sources": [raw["source"]],
-        "source_ids": [raw["source_id"]],
+        "source_ids": [raw["source_id"]] + list(raw.get("extra_source_ids") or []),
         "posted_at": raw.get("posted_at"),
         "experience_min": exp_min,
         "experience_max": exp_max,
@@ -535,6 +537,43 @@ def collect_ats(db, since, log):
     return raws
 
 
+def collect_weekday(db, since, log, flush=None, deadline=None):
+    """jobs.weekday.works: the job pages its sitemaps list (sources/weekday.py). Pages
+    already saved are not opened again. A job Weekday took from LinkedIn is saved on
+    LinkedIn's row for it, so it fills that row's description instead of adding a copy."""
+    client = weekday_source.Weekday(log=log)
+    listed = client.listed(since)
+    sid = lambda u: f"weekday:{weekday_source.canonical_id(u)}"
+    known = db.known_source_ids(sid(u) for u, _ in listed)
+    todo = [u for u, _ in listed if sid(u) not in known]
+    log(f"  weekday: {len(listed)} pages in window, {len(listed) - len(todo)} saved before, "
+        f"{len(todo)} to open")
+
+    def with_linkedin_rows(batch):
+        ids = [f"linkedin:{r['linkedin_id']}" for r in batch if r.get("linkedin_id")]
+        rows = []
+        for i in range(0, len(ids), 100):
+            rows += db.select("jobs", {"select": "dedupe_key,source_ids",
+                                       "source_ids": "ov.{" + ",".join(ids[i:i + 100]) + "}"})
+        by_id = {s: r["dedupe_key"] for r in rows for s in r["source_ids"] or []}
+        for r in batch:
+            key = by_id.get(f"linkedin:{r.get('linkedin_id')}")
+            if key:
+                r["dedupe_key"] = key
+        return batch
+
+    try:
+        rest = client.jobs(todo, deadline=deadline,
+                           flush=(lambda b: flush(with_linkedin_rows(b))) if flush else None,
+                           every=100 if flush else 10 ** 9)
+    except Blocked as e:
+        with_linkedin_rows(e.partial)
+        log(f"  weekday: {client.requests} requests")
+        raise
+    log(f"  weekday: {client.requests} requests")
+    return with_linkedin_rows(rest)
+
+
 ATS_REFUSED = []        # [boards read, then the names that still said 429 after retrying]
 
 
@@ -652,6 +691,8 @@ def run(db, sources, groups=None, locations=None, days=None, since=None, isb=Non
                                                  shard=shard)
                 elif source in ("indeed", "naukri"):
                     raws = collect_jobspy(db, source, groups, locations, start, log, **stepwise)
+                elif source == "weekday":
+                    raws = collect_weekday(db, start, log, flush=store, deadline=stepwise["deadline"])
                 else:
                     raws = collect(db, source, groups, locations, start, log, linkedin_details)
                 s["status"] = "partial" if shard else "success"
@@ -773,6 +814,8 @@ def collect(db, source, groups, locations, since, log, linkedin_details=True):
         return collect_iimjobs(groups, locations, since, log)
     if source == "ats":
         return collect_ats(db, since, log)
+    if source == "weekday":
+        return collect_weekday(db, since, log)
     raise ValueError(f"unknown source {source}")
 
 

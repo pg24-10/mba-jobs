@@ -28,7 +28,7 @@ JOB_PATH = re.compile(r"job|career|position|opening|vacanc|requisition|role", re
 NOT_A_CAREERS_SITE = re.compile(
     r"(^|\.)(indeed|naukri|linkedin|glassdoor|foundit|monster|shine|iimjobs|hirist|instahyre|"
     r"cutshort|wellfound|apna|timesjobs|smartrecruiters|eightfold|greenhouse|lever|ashbyhq|"
-    r"myworkdayjobs|oraclecloud|google|bit|lnkd)\.[a-z.]+$", re.I)
+    r"myworkdayjobs|oraclecloud|workable|weekday|google|bit|lnkd)\.[a-z.]+$", re.I)
 
 
 def careers_host(url):

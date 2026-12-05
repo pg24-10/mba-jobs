@@ -24,7 +24,7 @@ type Data = {
 };
 
 const SOURCES: [string, string][] = [
-  ["linkedin", "LinkedIn"], ["naukri", "Naukri"], ["indeed", "Indeed"], ["iimjobs", "IIMjobs"], ["ats", "Career pages"],
+  ["linkedin", "LinkedIn"], ["naukri", "Naukri"], ["indeed", "Indeed"], ["iimjobs", "IIMjobs"], ["weekday", "Weekday"], ["ats", "Career pages"],
 ];
 const srcName = (s: string) => SOURCES.find(([k]) => k === s)?.[1] ?? s;
 const ACTIONS = "https://github.com/pg24-10/mba-jobs/actions/workflows/daily-collect.yml";

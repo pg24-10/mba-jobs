@@ -2,7 +2,8 @@ name: Daily collect
 
 # Once a day (asked for 12:53 PM IST; GitHub has been starting it 8-12 hours late): collect new jobs from every source and save them
 # to Supabase. Each source is its own job, all running side by side with up to 6 h
-# each: one machine each for iimjobs, Indeed and the careers pages, Naukri split
+# each: one machine each for iimjobs, Indeed, the careers pages (Weekday's own
+# client roles included, from its Workable board) and Weekday's job site, Naukri split
 # across 5 machines and LinkedIn searches across 20 (machine K of N does every N-th
 # search, starting at K). The LinkedIn search machines save each job from its search
 # card only; 5 linkedin_details machines then open the pages of jobs still without a
@@ -48,6 +49,7 @@ jobs:
           - source: iimjobs
           - source: indeed
           - source: ats
+          - source: weekday
           - { source: naukri, shard: 1, of: 5 }
           - { source: naukri, shard: 2, of: 5 }
           - { source: naukri, shard: 3, of: 5 }

@@ -253,9 +253,9 @@ def main(argv=None):
     sub.add_parser("load-companies", help="load reference spreadsheets + watch list into Supabase").set_defaults(fn=cmd_load_companies)
 
     for name, sources, helptext in [
-        ("daily", ["iimjobs", "indeed", "naukri", "ats", "linkedin", "linkedin_details"], "the daily run (catches up from the last success; on GitHub each source is its own job)"),
+        ("daily", ["iimjobs", "indeed", "naukri", "ats", "weekday", "linkedin", "linkedin_details"], "the daily run (catches up from the last success; on GitHub each source is its own job)"),
         ("linkedin", ["linkedin", "linkedin_details"], "LinkedIn only (the Mac fallback): searches, then the pages GitHub left unopened"),
-        ("collect", ["linkedin", "indeed", "naukri", "iimjobs"], "custom run, e.g. a small test"),
+        ("collect", ["linkedin", "indeed", "naukri", "iimjobs", "weekday"], "custom run, e.g. a small test"),
     ]:
         c = sub.add_parser(name, help=helptext)
         c.add_argument("--sources", nargs="+", default=sources)

@@ -72,6 +72,23 @@ ats:
     max_sitemaps: 6        # sitemap files read per site per run
     max_pages: 40          # job pages opened per site per run
 
+# Weekday's job site (jobs.weekday.works): job pages listed in its sitemaps, one a
+# second. Only these job functions' sitemaps are read (file names without "-N.xml");
+# titles are then checked against the searches before a page is opened.
+weekday:
+  delay_seconds: 1.0
+  functions:
+    - product_management
+    - operations_strategy
+    - general_management_exec
+    - program_project_management
+    - finance_accounting
+    - marketing_comms
+    - sales
+    - human_resources
+    - customer_success_support
+    - data_ml_ai
+
 # IIMjobs robots.txt asks for 10 seconds between requests. 50 jobs per page.
 iimjobs:
   delay_seconds: 10

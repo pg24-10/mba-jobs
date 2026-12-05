@@ -149,6 +149,7 @@ export const SOURCES: [string, string][] = [
   ["indeed", "Indeed"],
   ["ats", "Company sites"],
   ["iimjobs", "IIMjobs"],
+  ["weekday", "Weekday"],
 ];
 export const SORTS: [string, string][] = [
   ["fit", "Best fit"],
@@ -403,6 +404,7 @@ const BOARDS: [RegExp, string, number][] = [
   [/naukri\./, "Naukri", 3],
   [/indeed\./, "Indeed", 4],
   [/iimjobs\./, "IIMjobs", 5],
+  [/weekday\.works/, "Weekday", 6],
 ];
 /** The link the apply button opens: the company's own site first, then the job boards. */
 export function applyLink(j: Job): { url: string; site: string } | null {
