@@ -154,9 +154,16 @@ def merge(rows):
 # ------------------------------------------------------------------ sources
 
 def collect_linkedin(db, groups, locations, since, log, details=True, flush=None,
-                     first_step=0, deadline=None, shard=None):
+                     first_step=0, deadline=None, shard=None, per_step=False):
     """details=False (the backfill): save every job from its search card and queue the
     ones worth opening for Claude to sort (collector/triage.py) instead of opening them.
+    details="later" (GitHub): save every job from its card and open none; the
+    linkedin_details machines open them afterwards (fill_linkedin_details).
+
+    per_step (a catch-up): each step looks back to when that same step last finished
+    (table search_progress), not to `since`; a step never finished before looks back
+    the longest LinkedIn window. A finished step is recorded whenever its window
+    reached back that far, so a short --days test never hides older jobs.
 
     Works one step at a time (one search group in one city) and hands each step's jobs
     to `flush` as soon as the step is done, so a block or the time limit never loses
@@ -165,7 +172,7 @@ def collect_linkedin(db, groups, locations, since, log, details=True, flush=None
     start from next time. Without `flush`, returns all jobs (and e.partial on a block)."""
     li = LinkedIn(log=log)
     li.deadline = deadline
-    seconds = (now() - since).total_seconds()
+    progress = search_progress(db, "linkedin")
     steps = [(g, loc) for g in groups for loc in locations]
     order = steps_for(steps, first_step, shard)
     if order and order[0] != (shard[0] - 1 if shard else 0):
@@ -176,8 +183,14 @@ def collect_linkedin(db, groups, locations, since, log, details=True, flush=None
     for idx in order:
         g, loc = steps[idx]
         raws = []
+        key, began = step_key(g, loc), now()
+        due = step_since(progress.get(key), "linkedin")          # what this step still needs
+        start = due if per_step else since
+        if per_step:
+            log(f"  linkedin {g['id']} / {loc['name']}: looking back "
+                f"{(began - start).total_seconds() / 86400:.1f} days")
         try:
-            cards = _linkedin_step(li, g, loc, seconds, log)
+            cards = _linkedin_step(li, g, loc, (began - start).total_seconds(), log)
             for i in seen & cards.keys():
                 del cards[i]
             seen |= cards.keys()
@@ -194,8 +207,40 @@ def collect_linkedin(db, groups, locations, since, log, details=True, flush=None
                 log(f"  linkedin: step {idx + 1} never finished; the next run starts after it")
             raise
         emit(raws)
+        if start <= due:
+            mark_step_done(db, "linkedin", key, began, log)
     log(f"  linkedin: {li.requests} requests, {li.blocks} push-backs")
     return out
+
+
+def step_key(g, loc):
+    return f"{g['id']}|{loc['name']}"
+
+
+def search_progress(db, source):
+    """{step key: when that step last finished} (empty if the table cannot be read)."""
+    try:
+        rows = db.select("search_progress", {"select": "step,finished_at", "source": f"eq.{source}"})
+        return {r["step"]: datetime.fromisoformat(r["finished_at"]) for r in rows if "step" in r}
+    except Exception:
+        return {}
+
+
+def step_since(last, source):
+    """Where a step's search should start: its last finish (2 h overlap), never further
+    back than the source's longest window."""
+    settings = config("settings")
+    days = (settings.get("max_window_days_by_source") or {}).get(source, settings["max_window_days"])
+    oldest = now() - timedelta(days=days)
+    return max(oldest, last - timedelta(hours=2)) if last else oldest
+
+
+def mark_step_done(db, source, key, at, log):
+    try:
+        db.upsert("search_progress", [{"source": source, "step": key, "finished_at": at.isoformat()}],
+                  "source,step")
+    except Exception as e:                               # nice to have; never stop the run
+        log(f"  could not note that {key} finished: {e}")
 
 
 def _linkedin_step(li, g, loc, seconds, log):
@@ -229,7 +274,12 @@ def _linkedin_raws(db, li, cards, details, raws, log, label):
     todo = {i for i in keep if i not in known and big_board_title_ok(keep[i]["title"])}
     todo -= {s.split(":", 1)[1] for s in not_worth_opening(db, [linkedin_raw(keep[i]) | {"search_city": keep[i]["search_city"]}
                                                                 for i in todo])}
-    if not details:
+    if details == "later":
+        if todo:
+            log(f"    {label}: {len(keep) - len(known)} new, {len(todo)} worth opening -> "
+                f"left for the detail machines")
+        todo = set()
+    elif not details:
         from . import triage
         triage.queue_cards([keep[i] | {"id": i} for i in sorted(todo)])
         if todo:
@@ -246,6 +296,64 @@ def _linkedin_raws(db, li, cards, details, raws, log, label):
         raws.append(raw)
         if i in todo and opened % 50 == 0:
             log(f"    details: {opened}/{len(todo)}")
+
+
+def fill_linkedin_details(db, log, flush, deadline=None, shard=None):
+    """Open LinkedIn jobs saved from their search card only (no description yet), newest
+    first, and save their details. shard=(k, n): only jobs whose id % n == k - 1. Stops
+    with Blocked when LinkedIn pushes back for good, or when it keeps serving pages with
+    no description (it does that when throttling); each such page counts a try on the
+    job, and after `details_max_tries` the job is left alone."""
+    from .triage import EMPTY_RUN_STOP
+    pace = config("settings")["linkedin"]
+    since = now() - timedelta(days=pace.get("details_days", 14))
+    tries = int(pace.get("details_max_tries", 3))
+    rows = db.select("jobs", {
+        "select": "id,dedupe_key,title,company,location_raw,location_city,posted_at,source_ids,detail_tries",
+        "sources": "cs.{linkedin}", "description_trimmed": "is.null", "tagged_at": "is.null",
+        "is_stale": "not.is.true", "detail_tries": f"lt.{tries}",
+        "first_seen_at": f"gte.{since.isoformat()}", "order": "first_seen_at.desc"})
+    todo = [r for r in rows if (not shard or r["id"] % shard[1] == shard[0] - 1)
+            and not excluded_by(r["title"]) and big_board_title_ok(r["title"])
+            and any(i.startswith("linkedin:") for i in r["source_ids"] or ())]
+    log(f"  linkedin_details: {len(todo)} jobs to open ({len(rows)} saved without a description)")
+    li = LinkedIn(log=log)
+    li.deadline = deadline
+    raws, opened, empty_run = [], 0, 0
+    for r in todo:
+        lid = next(i for i in r["source_ids"] if i.startswith("linkedin:")).split(":", 1)[1]
+        try:
+            info = li.detail(lid)
+        except Blocked as e:
+            flush(raws)
+            e.partial = []
+            log(f"  linkedin_details: {opened} opened, {li.requests} requests; stopped ({e})")
+            raise
+        opened += 1
+        if not (info and info.get("description")):
+            db.update("jobs", {"id": r["id"]}, {"detail_tries": (r["detail_tries"] or 0) + 1})
+            empty_run += 1 if info else 0
+            if empty_run >= EMPTY_RUN_STOP:
+                flush(raws)
+                e = Blocked(f"{empty_run} pages in a row came back with no description")
+                e.partial = []
+                raise e
+            continue
+        empty_run = 0
+        card = {"id": lid, "title": r["title"], "company": r["company"], "location": r["location_raw"],
+                "posted": r["posted_at"]}
+        raw = linkedin_raw(card, info)
+        raw["search_city"] = r["location_city"]
+        raw["dedupe_key"] = r["dedupe_key"]                   # update that same job
+        raws.append(raw)
+        if len(raws) >= 25:
+            flush(raws)
+            raws = []
+            log(f"  linkedin_details: {opened}/{len(todo)} opened ({li.requests} requests, "
+                f"{li.blocks} push-backs)")
+    flush(raws)
+    log(f"  linkedin_details: {opened} opened, {li.requests} requests, {li.blocks} push-backs")
+    return []
 
 
 LINKEDIN_CAP = 990                  # LinkedIn never returns more than 1,000 per search
@@ -511,6 +619,8 @@ def run(db, sources, groups=None, locations=None, days=None, since=None, isb=Non
             for raw in raws:
                 row, reason = normalize(raw, isb)
                 if row:
+                    if raw.get("dedupe_key"):          # details for a job already saved
+                        row["dedupe_key"] = raw["dedupe_key"]
                     rows.append(row)
                 else:
                     why = reason.split(":")[0]
@@ -536,7 +646,10 @@ def run(db, sources, groups=None, locations=None, days=None, since=None, isb=Non
                                 first_step=next_step(db, source, shard) if catch_up else 0)
                 if source == "linkedin":
                     raws = collect_linkedin(db, groups, locations, start, log, details=linkedin_details,
-                                            **stepwise)
+                                            per_step=catch_up, **stepwise)
+                elif source == "linkedin_details":
+                    raws = fill_linkedin_details(db, log, flush=store, deadline=stepwise["deadline"],
+                                                 shard=shard)
                 elif source in ("indeed", "naukri"):
                     raws = collect_jobspy(db, source, groups, locations, start, log, **stepwise)
                 else:

@@ -1,6 +1,7 @@
 """Command line: `python -m collector.cli <command>` (or `mba-jobs <command>`)."""
 
 import argparse
+import os
 from pathlib import Path
 import sys
 
@@ -137,7 +138,11 @@ def cmd_collect(args):
     shard = tuple(map(int, args.shard.split("/"))) if args.shard else None
     if shard and not (len(shard) == 2 and 1 <= shard[0] <= shard[1]):
         sys.exit("--shard takes K/N, e.g. 2/5")
-    summary = run(DB(), args.sources, groups, locations, days=args.days, shard=shard)
+    # GitHub's LinkedIn search machines save cards only; the linkedin_details machines
+    # open the pages (each page is a request, and requests are what LinkedIn limits)
+    details = "later" if os.environ.get("LINKEDIN_DETAILS") == "later" else True
+    summary = run(DB(), args.sources, groups, locations, days=args.days, shard=shard,
+                  linkedin_details=details)
     failed = [k for k, v in summary.items() if v["status"] == "failed"]
     sys.exit(1 if failed and len(failed) == len(summary) else 0)
 
@@ -248,8 +253,8 @@ def main(argv=None):
     sub.add_parser("load-companies", help="load reference spreadsheets + watch list into Supabase").set_defaults(fn=cmd_load_companies)
 
     for name, sources, helptext in [
-        ("daily", ["iimjobs", "indeed", "naukri", "ats", "linkedin"], "the daily run (catches up from the last success; on GitHub each source is its own job)"),
-        ("linkedin", ["linkedin"], "LinkedIn only (the Mac fallback)"),
+        ("daily", ["iimjobs", "indeed", "naukri", "ats", "linkedin", "linkedin_details"], "the daily run (catches up from the last success; on GitHub each source is its own job)"),
+        ("linkedin", ["linkedin", "linkedin_details"], "LinkedIn only (the Mac fallback): searches, then the pages GitHub left unopened"),
         ("collect", ["linkedin", "indeed", "naukri", "iimjobs"], "custom run, e.g. a small test"),
     ]:
         c = sub.add_parser(name, help=helptext)

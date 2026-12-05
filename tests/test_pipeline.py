@@ -455,3 +455,138 @@ def test_naukri_never_looks_back_more_than_a_day():
     assert pipeline.now() - start <= timedelta(days=1, seconds=5)
     start = pipeline.window_start(_ParamsDB(old), "indeed")             # others still catch up
     assert pipeline.now() - start > timedelta(days=5)
+
+
+# ------------------------------------------------ LinkedIn per-search lookback, detail machines
+
+class _ProgressDB(_KnownDB):
+    """search_progress in memory, plus a jobs table for the detail machines."""
+    def __init__(self, progress=None, jobs=()):
+        super().__init__()
+        self.progress = dict(progress or {})
+        self.jobs = list(jobs)
+        self.updates = []
+
+    def select(self, table, params):
+        if table == "search_progress":
+            return [{"step": k, "finished_at": v.isoformat()} for k, v in self.progress.items()]
+        return self.jobs
+
+    def upsert(self, table, rows, on_conflict):
+        from datetime import datetime
+        for r in rows:
+            self.progress[r["step"]] = datetime.fromisoformat(r["finished_at"])
+
+    def update(self, table, match, values):
+        self.updates.append((match, values))
+
+
+def _seconds_li():
+    from collector import pipeline
+
+    class LI:
+        requests = blocks = 0
+        seen = {}
+        opened = []
+
+        def __init__(self, log): pass
+
+        def search(self, query, place, seconds, extra=None):
+            LI.seen[place] = seconds
+            yield {"id": place, "title": "Product Manager", "company": "Acme", "location": place, "posted": None}
+
+        def detail(self, i):
+            LI.opened.append(i)
+            return {"description": "d"}
+    return LI
+
+
+def test_linkedin_each_search_looks_back_to_its_own_last_finish(monkeypatch):
+    from collector import pipeline
+    LI = _seconds_li()
+    monkeypatch.setattr(pipeline, "LinkedIn", LI)
+    t = pipeline.now()
+    db = _ProgressDB({"product|Mumbai": t - pipeline.timedelta(days=3)})   # Pune, Delhi: never
+    pipeline.collect_linkedin(db, _GROUPS, _LOCS, t - pipeline.timedelta(days=1), log=lambda *a: None,
+                              flush=lambda b: None, per_step=True)
+    days = {p: s / 86400 for p, s in LI.seen.items()}
+    assert 3.0 < days["Mumbai"] < 3.2                                     # 3 days + 2 h overlap
+    assert 13.9 < days["Pune"] < 14.1 and 13.9 < days["Delhi"] < 14.1    # capped at 14
+    assert all(db.progress[k] > t - pipeline.timedelta(minutes=1) for k in db.progress)
+    assert len(db.progress) == 3
+
+
+def test_linkedin_fixed_window_only_records_searches_it_fully_covered(monkeypatch):
+    from collector import pipeline
+    monkeypatch.setattr(pipeline, "LinkedIn", _seconds_li())
+    t = pipeline.now()
+    old = t - pipeline.timedelta(days=5)
+    db = _ProgressDB({"product|Mumbai": t - pipeline.timedelta(hours=6), "product|Pune": old})
+    pipeline.collect_linkedin(db, _GROUPS, _LOCS, t - pipeline.timedelta(days=1), log=lambda *a: None,
+                              flush=lambda b: None)                       # 1-day window
+    assert db.progress["product|Mumbai"] > t - pipeline.timedelta(minutes=1)   # window covered it
+    assert db.progress["product|Pune"] == old                                 # 5-day gap: not covered
+    assert "product|Delhi" not in db.progress
+
+
+def test_linkedin_cards_only_opens_no_pages(monkeypatch):
+    from collector import pipeline
+    LI = _seconds_li()
+    LI.opened = []
+    monkeypatch.setattr(pipeline, "LinkedIn", LI)
+    batches = []
+    pipeline.collect_linkedin(_ProgressDB(), _GROUPS, _LOCS, pipeline.now() - pipeline.timedelta(days=1),
+                              log=lambda *a: None, flush=batches.append, details="later")
+    assert LI.opened == []
+    assert sorted(r["source_id"] for b in batches for r in b) == ["linkedin:Delhi", "linkedin:Mumbai",
+                                                                  "linkedin:Pune"]
+
+
+def _saved(i, title="Product Manager", lid=None):
+    return {"id": i, "dedupe_key": f"key{i}", "title": title, "company": "Acme", "location_raw": "Pune",
+            "location_city": "Pune", "posted_at": None, "source_ids": [f"linkedin:{lid or i}"],
+            "detail_tries": 0}
+
+
+def test_detail_machines_open_their_share_and_update_the_same_job(monkeypatch):
+    from collector import pipeline
+
+    class LI:
+        requests = blocks = 0
+        opened = []
+
+        def __init__(self, log): pass
+
+        def detail(self, i):
+            LI.opened.append(i)
+            return {"description": "Lead pricing."} if i != "3" else {"title": "x"}   # 3: empty page
+    monkeypatch.setattr(pipeline, "LinkedIn", LI)
+    db = _ProgressDB(jobs=[_saved(i) for i in range(1, 7)] + [_saved(9, title="Sales Intern")])
+    batches = []
+    pipeline.fill_linkedin_details(db, lambda *a: None, batches.append, shard=(2, 2))
+    assert LI.opened == ["1", "3", "5"]                                   # id % 2 == 1; intern skipped
+    saved = [r for b in batches for r in b]
+    assert [r["dedupe_key"] for r in saved] == ["key1", "key5"]
+    assert all(r["description"] for r in saved)
+    assert db.updates == [({"id": 3}, {"detail_tries": 1})]
+
+
+def test_detail_machines_save_what_they_have_when_blocked(monkeypatch):
+    import pytest
+    from collector import pipeline
+
+    class LI:
+        requests = blocks = 0
+
+        def __init__(self, log): pass
+
+        def detail(self, i):
+            if i == "2":
+                raise pipeline.Blocked("429")
+            return {"description": "d"}
+    monkeypatch.setattr(pipeline, "LinkedIn", LI)
+    batches = []
+    with pytest.raises(pipeline.Blocked):
+        pipeline.fill_linkedin_details(_ProgressDB(jobs=[_saved(1), _saved(2)]), lambda *a: None,
+                                       batches.append)
+    assert [r["dedupe_key"] for b in batches for r in b] == ["key1"]

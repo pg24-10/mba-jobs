@@ -3,13 +3,17 @@ name: Daily collect
 # Once a day (asked for 12:53 PM IST; GitHub has been starting it 8-12 hours late): collect new jobs from every source and save them
 # to Supabase. Each source is its own job, all running side by side with up to 6 h
 # each: one machine each for iimjobs, Indeed and the careers pages, Naukri split
-# across 5 machines and LinkedIn across 10 (machine K of N does every N-th search,
-# starting at K). Jobs are saved after every search; a source that runs out of time
+# across 5 machines and LinkedIn searches across 20 (machine K of N does every N-th
+# search, starting at K). The LinkedIn search machines save each job from its search
+# card only; 5 linkedin_details machines then open the pages of jobs still without a
+# description (each page is one request, and requests are what LinkedIn rations per
+# machine). GitHub runs 20 jobs at a time, so the last ones start as others finish. Jobs are saved after every search; a source that runs out of time
 # stops just before GitHub's 6 h cut-off and the next day carries on from the same
 # search. Each source (and each split machine) catches up from its own last finished
-# run, so a missed day is picked up the next time. LinkedIn's 10 machines start 3 min
+# run, so a missed day is picked up the next time. LinkedIn's search machines start 2 min
 # apart (LinkedIn turns away a burst from GitHub's servers), give up after 3 push-backs
-# instead of resting for 2 hours, and skip a search that blocked them before finishing it; Naukri only ever looks back 1 day
+# instead of resting for 2 hours, and skip a search that blocked them before finishing it.
+# Each LinkedIn search looks back to when it last finished (up to 14 days); Naukri only ever looks back 1 day
 # (config/settings.yaml). Can also be started by hand from the
 # Actions tab ("Run workflow").
 #
@@ -49,16 +53,31 @@ jobs:
           - { source: naukri, shard: 3, of: 5 }
           - { source: naukri, shard: 4, of: 5 }
           - { source: naukri, shard: 5, of: 5 }
-          - { source: linkedin, shard: 1, of: 10 }
-          - { source: linkedin, shard: 2, of: 10 }
-          - { source: linkedin, shard: 3, of: 10 }
-          - { source: linkedin, shard: 4, of: 10 }
-          - { source: linkedin, shard: 5, of: 10 }
-          - { source: linkedin, shard: 6, of: 10 }
-          - { source: linkedin, shard: 7, of: 10 }
-          - { source: linkedin, shard: 8, of: 10 }
-          - { source: linkedin, shard: 9, of: 10 }
-          - { source: linkedin, shard: 10, of: 10 }
+          - { source: linkedin, shard: 1, of: 20 }
+          - { source: linkedin, shard: 2, of: 20 }
+          - { source: linkedin, shard: 3, of: 20 }
+          - { source: linkedin, shard: 4, of: 20 }
+          - { source: linkedin, shard: 5, of: 20 }
+          - { source: linkedin, shard: 6, of: 20 }
+          - { source: linkedin, shard: 7, of: 20 }
+          - { source: linkedin, shard: 8, of: 20 }
+          - { source: linkedin, shard: 9, of: 20 }
+          - { source: linkedin, shard: 10, of: 20 }
+          - { source: linkedin, shard: 11, of: 20 }
+          - { source: linkedin, shard: 12, of: 20 }
+          - { source: linkedin, shard: 13, of: 20 }
+          - { source: linkedin, shard: 14, of: 20 }
+          - { source: linkedin, shard: 15, of: 20 }
+          - { source: linkedin, shard: 16, of: 20 }
+          - { source: linkedin, shard: 17, of: 20 }
+          - { source: linkedin, shard: 18, of: 20 }
+          - { source: linkedin, shard: 19, of: 20 }
+          - { source: linkedin, shard: 20, of: 20 }
+          - { source: linkedin_details, shard: 1, of: 5 }
+          - { source: linkedin_details, shard: 2, of: 5 }
+          - { source: linkedin_details, shard: 3, of: 5 }
+          - { source: linkedin_details, shard: 4, of: 5 }
+          - { source: linkedin_details, shard: 5, of: 5 }
     timeout-minutes: 360          # GitHub's most for one job
     env:
       SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
@@ -80,11 +99,14 @@ jobs:
           SOURCE: ${{ matrix.source }}
         run: |
           if [ "$SOURCE" = linkedin ]; then
-            # machine K waits 3*(K-1) min, and gets that much less of the time limit
-            WAIT=$(( (SHARD - 1) * 3 ))
+            # machine K waits 2*(K-1) min, and gets that much less of the time limit
+            WAIT=$(( (SHARD - 1) * 2 ))
             echo "Starting in $WAIT min, so the LinkedIn machines don't all arrive at once"
             sleep $(( WAIT * 60 ))
             export COLLECT_TIME_LIMIT_MINUTES=$(( COLLECT_TIME_LIMIT_MINUTES - WAIT ))
+            export LINKEDIN_DETAILS=later                # cards only; linkedin_details opens the pages
+          fi
+          if [ "$SOURCE" = linkedin ] || [ "$SOURCE" = linkedin_details ]; then
             export LINKEDIN_BLOCK_RESTS_MINUTES="5,10"   # 3rd push-back: stop for today
           fi
           python -u -m collector.cli daily --sources "$SOURCE" \

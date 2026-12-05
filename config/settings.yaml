@@ -49,6 +49,10 @@ linkedin:
   # a single 429/999 is first retried after these short waits (seconds); LinkedIn
   # sometimes refuses ~1 request in 3 at random. Only after these is it a push-back.
   quick_retry_seconds: [15, 30, 60]
+  # the detail machines (source linkedin_details) open LinkedIn jobs saved without a
+  # description: first seen in the last this-many days, newest first
+  details_days: 14
+  details_max_tries: 3          # a page with no description this often is left alone
   slow_after_block_requests: 100  # after a push-back, stay at double the delay this many requests
   rest_every_requests: 250      # and a break every 250 requests, before LinkedIn asks for one
   rest_minutes: 5
@@ -87,8 +91,10 @@ jobspy:
 # Longest catch-up window if earlier runs failed.
 max_window_days: 30
 # Shorter for these sources: Naukri's captcha stops long catch-ups, and a missed
-# day there is not worth chasing, so it only ever looks back 1 day.
-max_window_days_by_source: {naukri: 1}
+# day there is not worth chasing, so it only ever looks back 1 day. LinkedIn: each
+# search looks back to when it last finished (table search_progress), at most 14 days;
+# longer windows hit LinkedIn's 1,000-result cap and cost many more requests.
+max_window_days_by_source: {naukri: 1, linkedin: 14}
 
 # Characters of each description kept for Claude (deleted after tagging).
 description_chars: 2500
