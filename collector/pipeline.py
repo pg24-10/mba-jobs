@@ -542,7 +542,10 @@ def collect_weekday(db, since, log, flush=None, deadline=None):
     already saved are not opened again. A job Weekday took from LinkedIn is saved on
     LinkedIn's row for it, so it fills that row's description instead of adding a copy."""
     client = weekday_source.Weekday(log=log)
-    listed = client.listed(since)
+    # Weekday's sitemaps can fill in days later: look back a week each time (pages
+    # saved before are not opened again, so this costs only the sitemap reads)
+    week = now() - timedelta(days=client.lookback_days)
+    listed = client.listed(min(since, week) if since else None)
     sid = lambda u: f"weekday:{weekday_source.canonical_id(u)}"
     known = db.known_source_ids(sid(u) for u, _ in listed)
     todo = [u for u, _ in listed if sid(u) not in known]
@@ -724,15 +727,27 @@ def run(db, sources, groups=None, locations=None, days=None, since=None, isb=Non
                     log(f"  could not write the {source} run log: {e}")
 
     inbox = write_inbox(inbox_items)
-    try:
-        stale = db.rpc("mark_stale")
-    except Exception as e:
-        stale = f"? ({e})"
+    stale = mark_stale(db)
     review = isb.write_review_log()
     log(f"done: {sum(s['new'] for s in summary.values())} new jobs, {stale} marked stale"
         + (f", inbox {inbox.name}" if inbox else "") + (f", ISB review list {review}" if review else ""))
     write_run_log(summary)
     return summary
+
+
+def mark_stale(db, batch=500, most=200):
+    """Hide jobs older than 30 days, `batch` rows a call (one long update would pass the
+    database's time limit). Returns the count, or "? (error)" with what was done so far."""
+    done = 0
+    try:
+        for _ in range(most):
+            n = db.rpc("mark_stale", max_rows=batch) or 0
+            done += n
+            if n < batch:
+                return done
+    except Exception as e:
+        return f"{done}+? ({e})" if done else f"? ({e})"
+    return done
 
 
 NEXT_STEP = "carry on from step"

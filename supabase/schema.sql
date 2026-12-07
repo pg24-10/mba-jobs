@@ -60,6 +60,10 @@ create index if not exists jobs_source_ids_idx on public.jobs using gin (source_
 create index if not exists jobs_company_key_idx on public.jobs (company_key);
 create index if not exists jobs_posted_at_idx on public.jobs (posted_at desc);
 create index if not exists jobs_untagged_idx on public.jobs (id) where tagged_at is null;
+-- stale marking and the LinkedIn detail machines (migration 013)
+create index if not exists jobs_stale_due_idx on public.jobs (least(last_seen_at, posted_at)) where not is_stale;
+create index if not exists jobs_no_description_idx on public.jobs (first_seen_at desc)
+  where tagged_at is null and description_trimmed is null;
 create index if not exists jobs_to_tag_idx on public.jobs (past_isb_recruiter desc, posted_at desc nulls last)
   where tagged_at is null and description_trimmed is not null;
 
@@ -182,16 +186,18 @@ as $$
   where source_ids && ids and s = any(ids);
 $$;
 
--- Hide jobs older than 30 days or not seen for 30 days.
-create or replace function public.mark_stale()
+-- Hide jobs older than 30 days or not seen for 30 days; at most max_rows a call (the
+-- collector calls it until it returns fewer). least() skips a missing posted date.
+create or replace function public.mark_stale(max_rows integer default 500)
 returns integer
 language sql
 as $$
-  with u as (
-    update public.jobs set is_stale = true
-    where not is_stale
-      and (last_seen_at < now() - interval '30 days'
-           or posted_at < now() - interval '30 days')
+  with due as (
+    select id from public.jobs
+    where not is_stale and least(last_seen_at, posted_at) < now() - interval '30 days'
+    limit max_rows
+  ), u as (
+    update public.jobs j set is_stale = true from due where j.id = due.id
     returning 1
   )
   select count(*)::integer from u;
@@ -208,8 +214,8 @@ $$;
 
 revoke execute on function public.upsert_jobs(jsonb)      from public, anon, authenticated;
 revoke execute on function public.known_source_ids(text[]) from public, anon, authenticated;
-revoke execute on function public.mark_stale()            from public, anon, authenticated;
+revoke execute on function public.mark_stale(integer)     from public, anon, authenticated;
 grant  execute on function public.upsert_jobs(jsonb), public.known_source_ids(text[]),
-                           public.mark_stale() to service_role;
+                           public.mark_stale(integer) to service_role;
 revoke execute on function public.last_updated() from public, authenticated;
 grant  execute on function public.last_updated() to anon, service_role;

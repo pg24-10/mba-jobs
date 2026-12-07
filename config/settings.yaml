@@ -77,6 +77,7 @@ ats:
 # titles are then checked against the searches before a page is opened.
 weekday:
   delay_seconds: 1.0
+  lookback_days: 7          # its sitemaps can fill in days later; saved pages are skipped
   functions:
     - product_management
     - operations_strategy

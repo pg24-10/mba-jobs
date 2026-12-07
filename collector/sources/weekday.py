@@ -115,6 +115,7 @@ class Weekday:
         s = config("settings").get("weekday") or {}
         self.delay = float(s.get("delay_seconds", 1.0))
         self.functions = list(s.get("functions") or [])
+        self.lookback_days = int(s.get("lookback_days", 7))
         self.http = requests.Session()
         self.http.verify = _VERIFY
         self.http.headers["User-Agent"] = "mba-jobs/1.0 (job aggregator for students)"

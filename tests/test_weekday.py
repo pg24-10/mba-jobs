@@ -138,3 +138,46 @@ def test_sitemap_window_and_titles(monkeypatch):
     listed = client.listed(datetime(2026, 12, 1, tzinfo=timezone.utc))
     assert [u for u, _ in listed] == ["https://jobs.weekday.works/product-manager-at-a-wkdy1"]
     assert not any("software_engineering" in u for u in got)
+
+
+def test_weekday_looks_back_a_week(monkeypatch):
+    seen = {}
+    monkeypatch.setattr(wk.Weekday, "listed", lambda self, since: seen.setdefault("since", since) and [])
+    recent = pipeline.now() - pipeline.timedelta(hours=20)
+    pipeline.collect_weekday(_FakeDB(), recent, log=lambda *a: None)
+    assert (pipeline.now() - seen["since"]).days == 7
+
+
+def test_date_only_postings_get_a_day_of_grace(monkeypatch):
+    """Workable gives a date only: a role posted the evening of the last run's day still
+    counts on the next run."""
+    data = {"jobs": [_workable_job("E1", "Product Manager"), _workable_job("E2", "Product Manager")]}
+    data["jobs"][0]["published_on"] = "2026-12-05"
+    data["jobs"][1]["published_on"] = "2026-12-03"
+    monkeypatch.setattr(ATS, "_get", lambda self, url: data)
+    since = datetime(2026, 12, 5, 16, 40, tzinfo=timezone.utc)
+    got = ATS().fetch("Weekday", "workable", "weekday-1", since)
+    assert [j["source_id"] for j in got] == ["workable:weekday-1:E1"]
+
+
+def test_mark_stale_in_batches():
+    class DB:
+        left, calls = 1200, []
+
+        def rpc(self, fn, **args):
+            self.calls.append(args["max_rows"])
+            n = min(self.left, args["max_rows"])
+            self.left -= n
+            return n
+    db = DB()
+    assert pipeline.mark_stale(db) == 1200 and db.calls == [500, 500, 500]
+
+    class Failing:
+        n = 0
+
+        def rpc(self, fn, **args):
+            self.n += 1
+            if self.n == 2:
+                raise RuntimeError("timeout")
+            return 500
+    assert pipeline.mark_stale(Failing()).startswith("500+? (timeout")

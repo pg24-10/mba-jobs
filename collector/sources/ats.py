@@ -148,6 +148,10 @@ def _when(value):
     return when if when.tzinfo else when.replace(tzinfo=timezone.utc)   # Workday / Oracle send plain dates
 
 
+def _date_only(value):
+    return isinstance(value, str) and bool(re.fullmatch(r"\d{4}-\d{2}-\d{2}", value.strip()))
+
+
 def _weekday_board(found):
     """Weekday's Workable board: name the employer, read the pay, skip the gig work and
     titles unlike the searches (the board is mostly engineering roles)."""
@@ -242,8 +246,12 @@ class ATS:
         for j in found:
             if not in_india(j["location"]):
                 continue
-            posted = _when(j.pop("_when"))
-            if posted and since and posted < since:
+            raw_when = j.pop("_when")
+            posted = _when(raw_when)
+            # a date with no time (Workable, Workday) reads as midnight: a job posted
+            # later that day, after the last run, would fall before `since` for good
+            cutoff = since - timedelta(days=1) if since and _date_only(raw_when) else since
+            if posted and cutoff and posted < cutoff:
                 continue
             j.update(source="ats", company=j.pop("company", None) or company,
                      posted_at=posted.isoformat() if posted else None,
