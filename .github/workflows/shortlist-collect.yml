@@ -1,0 +1,49 @@
+name: Shortlist collect
+
+# The second, company-first system (tables sl_*, code in shortlist/). Runs beside
+# "Daily collect" and never touches its tables. Once a day, a few hours after that
+# run starts, on one machine:
+#   boards    every list company's own careers board
+#   linkedin  LinkedIn searched company by company (150 companies a run, least
+#             recently searched first, so the whole list is covered every few days)
+#   bridge    live jobs the first system holds at list companies
+# then roles not seen for a week are marked stale. The rules in shortlist/check.py
+# place what they can; the rest waits for a Claude round on the Mac
+# (ops/shortlist-check-prompt.md) and is not shown until then.
+#
+# The company list is read from Supabase (sl_companies); the file it was loaded
+# from is not in this repo.
+
+on:
+  schedule:
+    - cron: "41 13 * * *"       # 13:41 UTC = 7:11 PM IST
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: shortlist-collect
+  cancel-in-progress: false
+
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    env:
+      SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+      LINKEDIN_BLOCK_RESTS_MINUTES: "5,10"
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -e .
+      - name: Collect
+        run: python -u -m shortlist.cli daily --minutes 150 | tee run.log
+      - name: Summary on the run page
+        if: always()
+        run: |
+          { echo '```'; tail -n 15 run.log 2>/dev/null || echo "No output."; echo '```'; } >> "$GITHUB_STEP_SUMMARY"

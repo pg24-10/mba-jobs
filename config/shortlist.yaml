@@ -1,0 +1,205 @@
+# Shortlist: the company-first system that runs beside the first one.
+# A role is shown only when it passes two checks: the company is on the list
+# (sl_companies, loaded from a private file) and the role is one of the types below.
+
+# Sector codes used in the company list -> the name shown on the site.
+sectors:
+  CON: Consulting
+  FIN: Banking & investing
+  BFS: Financial services & fintech
+  TEC: Tech & internet
+  ITS: Tech services & capability centres
+  CPG: Consumer & retail
+  HLT: Healthcare & pharma
+  IND: Industrials, energy & logistics
+  CGL: Conglomerates
+  MED: Media
+  RE: Real estate & infrastructure
+  SOC: Policy & social impact
+
+# The role types. `titles` are whole words or phrases looked for in the job title;
+# the first type with a match wins, so the order matters.
+role_types:
+  leadership_programme:
+    label: Leadership programmes
+    about: Management trainee and leadership programmes that take MBAs as a batch.
+    titles: [management trainee, leadership program, leadership programme, leadership development,
+             graduate program, graduate programme, young leaders, future leaders, mba hire,
+             mba graduate, mba associate, rotational program, rotational programme]
+  founders_office:
+    label: Founder's office
+    about: Founder's office, entrepreneur in residence, a generalist working for the founder.
+    titles: [founder's office, founders office, founder office, founder's staff, founders staff,
+             entrepreneur in residence, eir]
+  strategy_office:
+    label: Strategy & CEO's office
+    about: Corporate strategy, chief of staff, CEO or chairman's office, special projects.
+    titles: [chief of staff, corporate strategy, business strategy, strategy manager, strategy associate,
+             strategy lead, strategy analyst, strategy consultant, strategy and planning, strategy & planning,
+             strategic initiatives, strategic planning, strategy and operations, strategy & operations,
+             ceo's office, ceo office, chairman's office, chairman office, md's office, office of the ceo,
+             executive assistant to md, executive assistant to ceo, special projects, corporate development,
+             strategy, strategic projects]
+  product:
+    label: Product
+    about: Product manager, product owner, technical programme manager.
+    titles: [product manager, product owner, product lead, product management, associate product manager,
+             group product manager, product strategy, technical program manager, technical programme manager,
+             product analyst, product operations]
+  finance:
+    label: Banking, investing & finance
+    about: Investment banking, private equity and venture capital, equity research, corporate finance.
+    titles: [investment banking, investment banker, private equity, venture capital, equity research,
+             corporate finance, mergers and acquisitions, mergers & acquisitions, m&a, investor relations,
+             investment associate, investment analyst, investment manager, investment professional,
+             fp&a, financial planning, treasury, valuation, transaction advisory, deal advisory,
+             credit analyst, research analyst, portfolio manager, wealth manager, fund manager,
+             corporate banking, structured finance, project finance, business finance]
+  consulting:
+    label: Consulting
+    about: Client-facing consulting and advisory work.
+    titles: [consultant, consulting, engagement manager, advisory, project leader, case team leader,
+             business analyst, transformation]
+  business_growth:
+    label: Business, category & growth
+    about: Category, brand, growth and marketing roles that own a number.
+    titles: [category manager, category lead, category head, brand manager, brand lead, growth manager,
+             growth lead, marketing manager, product marketing, business manager, business head,
+             general manager, city head, city manager, revenue manager, revenue growth, p&l,
+             key account manager, business development manager, partnerships manager, go to market,
+             go-to-market, gtm, pricing manager, trade marketing, customer marketing, monetization]
+  program_ops:
+    label: Programmes & operations
+    about: Programme management, business operations, customer success, delivery.
+    titles: [program manager, programme manager, program management, business operations, bizops,
+             biz ops, customer success, client engagement, delivery lead, delivery manager,
+             operations manager, operations lead, supply chain manager, project manager,
+             process excellence, business excellence, client partner, account director, planning manager]
+
+# Titles a rule turns away without asking Claude (on top of the first system's
+# exclude list in config/filters.yaml). Whole words or phrases.
+never_titles:
+  - engineer
+  - architect
+  - programmer
+  - data scientist
+  - accountant
+  - accounts payable
+  - accounts receivable
+  - bookkeeper
+  - teller
+  - cashier
+  - relationship officer
+  - sales executive
+  - sales officer
+  - sales associate
+  - telecaller
+  - telesales
+  - customer service
+  - customer support
+  - customer care
+  - call center
+  - call centre
+  - technician
+  - nurse
+  - doctor
+  - physician
+  - pharmacist
+  - receptionist
+  - driver
+  - recruiter
+  - talent acquisition
+  - payroll
+  - data entry
+  - store manager
+  - security
+  - content writer
+  - graphic designer
+  - ux designer
+  - ui designer
+  - copywriter
+  - legal counsel
+  - company secretary
+  - paralegal
+  - underwriter
+  - claims
+  - collections
+  - branch manager
+  - executive assistant
+  - walk-in
+  - walk in
+  - relationship manager
+
+# Titles that are turned away even when they also carry a role-type word
+# ("SAP FICO Consultant", "Technical Consultant"). Product roles are exempt.
+tech_titles: [sap, oracle, salesforce, servicenow, workday, successfactors, netsuite, dynamics,
+              technical consultant, technical lead, technical architect, developer, devops, python, java,
+              cloud, azure, aws, cyber, cybersecurity, appsec, testing, tester, full stack, etl, abap,
+              snowflake, databricks, power bi, tableau, mainframe, network, infrastructure]
+
+# ...except these, which carry a tech word but are risk and finance work.
+tech_exceptions: [stress testing, back testing, backtesting]
+
+# Titles the rules never pass on their own, because they are as often selling or
+# routine operations as a management role. These always wait for Claude.
+ask_claude_titles: [business development, key account, account manager, sales, operations manager,
+                    operations lead, operations executive, operations analyst]
+
+# A role the first system scored below this waits for Claude instead of being shown by rule.
+rule_min_fit: 4
+
+# Too senior for a role two to eight years out of an MBA.
+senior_titles:
+  - vice president
+  - vp
+  - svp
+  - evp
+  - director
+  - head of
+  - chief
+  - cxo
+  - president
+  - managing partner
+  - senior partner
+  - managing director
+# ...except these, which carry a senior word but sit in the range.
+senior_exceptions:
+  - chief of staff
+  - associate vice president
+  - assistant vice president
+  - avp
+  - associate director
+  - account director
+  - founder's office
+  - founders office
+
+# Experience: a role asking for more than this many years as its minimum is turned away.
+max_experience_min: 8
+
+# For roles copied from the first system that it has already tagged: its function tag -> role type.
+# Functions not listed here wait for Claude unless the title itself matches a role type.
+from_function:
+  consulting: consulting
+  strategy: strategy_office
+  general_management: strategy_office
+  product: product
+  banking: finance
+  investing: finance
+  finance: finance
+  marketing: business_growth
+  growth: business_growth
+  program_management: program_ops
+# Functions a rule turns away.
+never_functions: [technology]
+
+# Roles not seen for this many days stop showing.
+stale_after_days: 7
+
+# Company boards: read every current India job, however old, up to this many days.
+board_days: 120
+
+# LinkedIn, searched one company at a time.
+linkedin:
+  days: 7                 # how far back each company search looks
+  companies_per_run: 150  # the rest are picked up by the next run (least recently searched first)
+  details_per_run: 300    # job pages opened for roles that pass the title rules

@@ -20,3 +20,6 @@ data/reports/
 data/inbox/*.json
 
 .claude/settings.local.json
+
+# Shortlist working files (role-check batches)
+data/shortlist/

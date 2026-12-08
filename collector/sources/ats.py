@@ -68,6 +68,8 @@ def board_from_url(url):
     if host in ("boards.greenhouse.io", "job-boards.greenhouse.io"):
         token = (parse_qs(u.query).get("for") or [None])[0] if parts[:1] == ["embed"] else (parts or [None])[0]
         return ("greenhouse", token) if token else (None, None)
+    if host in ("jobs.smartrecruiters.com", "careers.smartrecruiters.com") and parts and parts[0] != "oneclick-ui":
+        return "smartrecruiters", parts[0]
     if host == "jobs.lever.co" and parts:
         return "lever", parts[0]
     if host == "jobs.ashbyhq.com" and parts:
@@ -232,6 +234,8 @@ class ATS:
             found = self._workday(token, since)
         elif ats_type == "oracle":
             found = self._oracle(token, since)
+        elif ats_type == "smartrecruiters":
+            found = self._smartrecruiters(token, since)
         elif ats_type == "site":
             from .careers_site import CareersSite
             found = CareersSite(self, token).jobs(since)
@@ -297,6 +301,32 @@ class ATS:
                        "employment_type": info.get("timeType"),
                        "description": _plain(info.get("jobDescription"))}
             if len(postings) < 20 or (page + 1) * 20 >= (data or {}).get("total", 0):
+                break
+
+    def _smartrecruiters(self, token, since):
+        """SmartRecruiters' public list, India only. The list has no description, so each
+        job that passes the title check is opened once for its text."""
+        api = f"https://api.smartrecruiters.com/v1/companies/{token}/postings"
+        for page in range(self._big_board_pages()):
+            data = self._get(f"{api}?country=in&limit=100&offset={page * 100}") or {}
+            postings = data.get("content") or []
+            for p in postings:
+                when = _when(p.get("releasedDate"))
+                if (since and when and when < since) or not big_board_title_ok(p.get("name")):
+                    continue
+                loc = p.get("location") or {}
+                info = self._get(f"{api}/{p['id']}") or {}
+                parts = ((info.get("jobAd") or {}).get("sections")) or {}
+                text = " ".join((parts.get(k) or {}).get("text") or ""
+                                for k in ("jobDescription", "qualifications", "additionalInformation"))
+                yield {"_id": p["id"], "_when": p.get("releasedDate"),
+                       "title": (p.get("name") or "").strip(),
+                       "url": info.get("postingUrl") or f"https://jobs.smartrecruiters.com/{token}/{p['id']}",
+                       "location": ", ".join(x for x in (loc.get("city"), "India") if x),
+                       "employment_type": (p.get("typeOfEmployment") or {}).get("label"),
+                       "work_mode_hint": "remote" if loc.get("remote") else "hybrid" if loc.get("hybrid") else None,
+                       "description": _plain(text)}
+            if len(postings) < 100:
                 break
 
     def _oracle(self, token, since):
@@ -389,4 +419,11 @@ class ATS:
                     continue
                 if data and any(in_india(j["location"]) for j in self._parse(ats_type, data)):
                     return ats_type, token
+        try:                                   # SmartRecruiters: no hyphens in its names, any case
+            token = company_key.replace(" ", "")
+            data = self._get(f"https://api.smartrecruiters.com/v1/companies/{token}/postings?country=in&limit=1")
+            if data and data.get("content"):
+                return "smartrecruiters", data["content"][0]["company"]["identifier"]
+        except (requests.RequestException, ValueError, KeyError):
+            pass
         return None, None

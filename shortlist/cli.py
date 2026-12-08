@@ -1,0 +1,97 @@
+"""Shortlist commands:  python -m shortlist.cli <command>
+
+  load-companies   read the private list file into sl_companies (Mac only)
+  find-boards      look for a careers board at companies that have none
+  bridge           copy the first system's live jobs at list companies
+  boards           read the companies' own careers boards
+  linkedin         search LinkedIn company by company
+  daily            what the scheduled run does: boards, linkedin, bridge, stale marking
+  check-export     write the roles waiting for Claude to files
+  check-import     save Claude's answers
+  report           counts
+"""
+
+import argparse
+from collections import Counter
+
+from collector.db import DB
+from collector.settings import machine
+
+from . import check, collect
+from . import companies as co
+
+
+def run(db, step, fn):
+    """Run one step and leave a line in sl_runs."""
+    row = db.insert("sl_runs", {"step": step, "machine": machine()})
+    run_id = (row[0] if isinstance(row, list) else row or {}).get("id")
+    found = new = None
+    note = None
+    try:
+        out = fn()
+        if isinstance(out, tuple):
+            found, new = out
+    except Exception as e:
+        note = f"failed: {e}"[:500]
+        raise
+    finally:
+        if run_id:
+            db.update("sl_runs", {"id": run_id}, {"finished_at": collect.now().isoformat(),
+                                                  "found": found, "new_roles": new, "note": note})
+
+
+def load_companies(db):
+    rows = co.read_list()
+    for i in range(0, len(rows), 200):
+        db.upsert("sl_companies", rows[i:i + 200], on_conflict="company_key")
+    print(f"{len(rows)} companies loaded")
+    collect.copy_boards(db)
+
+
+def report(db):
+    comps = co.load(db)
+    print(f"companies: {len(comps)}  with a board: "
+          f"{sum(c.get('ats_type') not in (None, 'none') for c in comps)}")
+    roles = db.select("sl_roles", {"select": "shown,role_type,check_by,company", "is_stale": "is.false"})
+    state = Counter("shown" if r["shown"] else "waiting" if r["shown"] is None else "turned away" for r in roles)
+    print(f"live roles: {len(roles)}  {dict(state)}")
+    print("shown by type:", dict(Counter(r["role_type"] for r in roles if r["shown"]).most_common()))
+    print("companies with a shown role:", len({r["company"] for r in roles if r["shown"]}))
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("command")
+    p.add_argument("--most", type=int, help="linkedin / find-boards: how many companies")
+    p.add_argument("--minutes", type=float, help="linkedin: stop after this long")
+    p.add_argument("--parts", type=int, default=20, help="check-export: how many files")
+    p.add_argument("--size", type=int, default=100, help="check-export: roles per file")
+    p.add_argument("--recheck", help="check-export: shown roles of these types instead (comma-separated)")
+    a = p.parse_args()
+    db = DB()
+    steps = {
+        "load-companies": lambda: load_companies(db),
+        "find-boards": lambda: collect.discover_boards(db, a.most),
+        "bridge": lambda: run(db, "bridge", lambda: collect.bridge(db)),
+        "boards": lambda: run(db, "boards", lambda: collect.boards(db)),
+        "linkedin": lambda: run(db, "linkedin", lambda: collect.linkedin(db, most=a.most, minutes=a.minutes)),
+        "check-export": lambda: check.export(db, a.parts, a.size, recheck=a.recheck),
+        "check-import": lambda: check.import_answers(db),
+        "report": lambda: report(db),
+    }
+    if a.command == "daily":
+        for step in ("boards", "linkedin", "bridge"):
+            try:
+                steps[step]()
+            except Exception as e:                 # one step failing never stops the others
+                print(f"{step} failed: {e}")
+        collect.mark_stale(db)
+        report(db)
+    elif a.command in steps:
+        steps[a.command]()
+    else:
+        p.error(f"unknown command {a.command}")
+
+
+if __name__ == "__main__":
+    main()
