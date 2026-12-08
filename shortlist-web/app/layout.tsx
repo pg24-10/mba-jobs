@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { Dateline, Pages } from "./chrome";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -11,14 +12,17 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   return (
     <html lang="en">
       <body>
-        <header className="top">
-          <Link href="/" className="brand">Shortlist</Link>
-          <nav>
-            <Link href="/">Roles</Link>
-            <Link href="/companies">Companies</Link>
-          </nav>
-        </header>
-        <main>{children}</main>
+        <div className="wrap">
+          <header className="top">
+            <div>
+              <Link href="/" className="brand serif">Shortlist</Link>
+              <div className="strap serif">Roles worth an MBA&rsquo;s time, at companies worth working for.</div>
+            </div>
+            <Pages />
+          </header>
+          <Dateline />
+          <main>{children}</main>
+        </div>
       </body>
     </html>
   );

@@ -48,9 +48,37 @@ async function all<T>(table: string, cols: string, order: string): Promise<T[]> 
 let cache: Promise<{ roles: Role[]; companies: Company[] }> | null = null;
 function load() {
   cache ??= Promise.all([all<Role>("sl_roles", COLS, "id"), all<Company>("sl_companies", "id,name,company_key,sector", "id")])
-    .then(([roles, companies]) => ({ roles: roles.sort((a, b) => when(b).localeCompare(when(a))), companies }));
+    .then(([roles, companies]) => ({ roles: mix(roles), companies }));
   cache.catch(() => { cache = null; });
   return cache;
+}
+
+/** Companies take turns, A to Z, so one large employer never fills the page: every company's
+ *  first role (by title), then every company's second, and so on. */
+function mix(roles: Role[]) {
+  const sorted = [...roles].sort((a, b) => a.company.localeCompare(b.company) || a.title.localeCompare(b.title) || a.id - b.id);
+  const turn = new Map<number, number>(), seen = new Map<number, number>();
+  for (const r of sorted) { const n = seen.get(r.company_id) ?? 0; turn.set(r.id, n); seen.set(r.company_id, n + 1); }
+  return sorted.sort((a, b) => turn.get(a.id)! - turn.get(b.id)! || a.company.localeCompare(b.company));
+}
+
+export type Detail = {
+  duties: string[]; looking_for: string[]; key_skills: string[];
+  salary_min_lpa: number | null; salary_max_lpa: number | null; employment_type: string | null;
+};
+/** The breakdown shown on a job page. Roles found only on a company's own board have none yet. */
+export async function detail(role: number): Promise<Detail | null> {
+  const { data, error } = await sb.rpc("sl_role_detail", { role });
+  if (error) throw new Error(error.message);
+  return (data as Detail[] | null)?.[0] ?? null;
+}
+
+/** Where a posting link leads, for the button on a job page. */
+export function siteOf(link: string) {
+  const host = (() => { try { return new URL(link).hostname; } catch { return ""; } })();
+  if (host.includes("linkedin")) return "LinkedIn";
+  if (host.includes("naukri")) return "Naukri";
+  return "the company's site";
 }
 
 /** When a role appeared: the posting date when the source gave one, else the day we found it. */
@@ -79,6 +107,6 @@ export function ago(iso: string) {
 export function years(r: Role) {
   const [a, b] = [r.experience_min, r.experience_max];
   if (a == null && b == null) return null;
-  if (a != null && b != null && a !== b) return `${a}–${b} yrs`;
-  return `${a ?? b}${a != null && b == null ? "+" : ""} yrs`;
+  if (a != null && b != null && a !== b) return `${a}–${b} years`;
+  return `${a ?? b}${a != null && b == null ? "+" : ""} years`;
 }

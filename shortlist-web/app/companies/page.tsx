@@ -12,8 +12,10 @@ export default function Companies() {
   }, [roles]);
   return (
     <>
-      <h1>Companies</h1>
-      <p className="sub">{companies ? `${companies.length} companies followed, ${counts.size} with an open role right now.` : " "}</p>
+      <div className="pagehead">
+        <h1>Companies</h1>
+        <p className="serif">{companies ? `${companies.length} companies followed, ${counts.size} with an open role right now.` : " "}</p>
+      </div>
       {loading && <p className="note">Loading companies…</p>}
       {error && <p className="note">Could not load companies: {error}</p>}
       {companies && Object.entries(SECTORS).map(([code, label]) => {
@@ -22,7 +24,7 @@ export default function Companies() {
         if (!list.length) return null;
         return (
           <section key={code}>
-            <h3 className="sector">{label}</h3>
+            <h2 className="sector">{label}</h2>
             <div className="grid">
               {list.map((c) => (
                 <Link key={c.id} href={`/companies/${encodeURIComponent(c.company_key)}`} className={`cocard${counts.get(c.id) ? "" : " none"}`}>
