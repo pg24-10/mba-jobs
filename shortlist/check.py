@@ -88,6 +88,19 @@ class Rules:
 
 # ------------------------------------------------------------------ Claude's turn
 
+def _write(todo, size, log, what):
+    CHECK_DIR.mkdir(parents=True, exist_ok=True)
+    for old in CHECK_DIR.glob("*.json"):
+        old.unlink()
+    files = []
+    for n in range(0, len(todo), size):
+        path = CHECK_DIR / f"part-{n // size + 1:02d}.json"
+        path.write_text(json.dumps(todo[n:n + size], ensure_ascii=False, indent=1))
+        files.append(path)
+    log(f"{len(todo)} roles {what}, written to {len(files)} files in {CHECK_DIR}")
+    return files
+
+
 def export(db, parts, size, log=print, recheck=None):
     """Write the roles waiting for Claude to data/shortlist/check/part-NN.json.
     With `recheck` (role types, comma-separated) it writes the shown roles of those
@@ -99,42 +112,79 @@ def export(db, parts, size, log=print, recheck=None):
                                   **({"shown": "is.true", "role_type": f"in.({recheck})"} if recheck
                                      else {"shown": "is.null"}),
                                   "is_stale": "is.false", "order": "id.desc"})[: parts * size]
-    CHECK_DIR.mkdir(parents=True, exist_ok=True)
-    for old in CHECK_DIR.glob("*.json"):
-        old.unlink()
-    files = []
-    for n in range(0, len(todo), size):
-        rows = [{"id": r["id"], "company": r["company"],
-                 "sector": sectors.get(companies.get(r["company_id"], {}).get("sector"), ""),
-                 "title": r["title"], "city": r["location_city"],
-                 "years": [r["experience_min"], r["experience_max"]],
-                 "about": (r["brief"] or "")[:2500]} for r in todo[n:n + size]]
-        path = CHECK_DIR / f"part-{n // size + 1:02d}.json"
-        path.write_text(json.dumps(rows, ensure_ascii=False, indent=1))
-        files.append(path)
-    log(f"{len(todo)} roles waiting, written to {len(files)} files in {CHECK_DIR}")
-    return files
+    rows = [{"id": r["id"], "company": r["company"],
+             "sector": sectors.get(companies.get(r["company_id"], {}).get("sector"), ""),
+             "title": r["title"], "city": r["location_city"],
+             "years": [r["experience_min"], r["experience_max"]],
+             "about": (r["brief"] or "")[:2500]} for r in todo]
+    return _write(rows, size, log, "waiting")
+
+
+MIN_TEXT = 300      # below this a posting says too little to write a breakdown from
+
+
+def export_thin(db, parts, size, log=print):
+    """Write the shown roles with no breakdown anywhere (not the first system's, not their
+    own) and enough posting text to write one from."""
+    roles = db.select("sl_roles", {"select": "id,company,title,brief,old_job_id,summary", "shown": "is.true",
+                                   "is_stale": "is.false", "duties": "eq.{}", "order": "id.desc"})
+    old, ids = {}, [r["old_job_id"] for r in roles if r["old_job_id"]]
+    for i in range(0, len(ids), 150):
+        for j in db.select("jobs", {"select": "id,duties,description_trimmed",
+                                    "id": f"in.({','.join(map(str, ids[i:i + 150]))})"}):
+            old[j["id"]] = j
+    rows, short = [], 0
+    for r in roles:
+        j = old.get(r["old_job_id"]) or {}
+        if j.get("duties"):
+            continue
+        text = max(r["brief"] or "", j.get("description_trimmed") or "", key=len)
+        if len(text) < MIN_TEXT:
+            short += 1
+            continue
+        rows.append({"id": r["id"], "company": r["company"], "title": r["title"],
+                     "has_summary": bool(r["summary"]), "about": text[:3500]})
+    log(f"{short} more have too little posting text to write from")
+    return _write(rows[: parts * size], size, log, "without a breakdown")
+
+
+def _lines(value, most=6, width=220):
+    if not isinstance(value, list):
+        return []
+    return [str(v).strip()[:width] for v in value if isinstance(v, str) and v.strip()][:most]
 
 
 def import_answers(db, model="claude-haiku", log=print):
-    """Read every out-NN.json the helpers wrote and save the answers."""
+    """Read every out-NN.json the helpers wrote and save the answers: the check itself when
+    an answer carries a role type, and the breakdown when it carries one."""
     kinds = set(cfg()["role_types"]) | {"none"}
-    rows, bad = [], 0
+    rows, breakdowns, bad = [], [], 0
     for path in sorted(CHECK_DIR.glob("out-*.json")):
         try:
             answers = json.loads(path.read_text())
         except ValueError:
             log(f"  {path.name}: not valid JSON, skipped")
             continue
-        for a in answers:
-            if not isinstance(a, dict) or not isinstance(a.get("id"), int) or a.get("role_type") not in kinds:
+        for a in answers if isinstance(answers, list) else []:
+            if not isinstance(a, dict) or not isinstance(a.get("id"), int):
                 bad += 1
                 continue
-            rows.append({"id": a["id"], "role_type": a["role_type"], "shown": a["role_type"] != "none",
-                         "check_reason": str(a.get("reason") or "")[:300], "check_by": model,
-                         "summary": (str(a["summary"])[:400] if a.get("summary") else None)})
-    saved = 0
+            summary = str(a["summary"])[:400] if a.get("summary") else None
+            duties = _lines(a.get("duties"))
+            checked = a.get("role_type") in kinds
+            if checked:
+                rows.append({"id": a["id"], "role_type": a["role_type"], "shown": a["role_type"] != "none",
+                             "check_reason": str(a.get("reason") or "")[:300], "check_by": model,
+                             "summary": summary})
+            if duties and a.get("role_type") != "none":
+                breakdowns.append({"id": a["id"], "duties": duties, "looking_for": _lines(a.get("looking_for")),
+                                   "key_skills": _lines(a.get("skills"), most=8, width=40), "summary": summary})
+            elif not checked:
+                bad += 1
+    saved = written = 0
     for i in range(0, len(rows), 500):
         saved += db.rpc("sl_apply_checks", rows=rows[i:i + 500]) or 0
-    log(f"{saved} answers saved ({sum(r['shown'] for r in rows)} shown), {bad} unusable")
+    for i in range(0, len(breakdowns), 500):
+        written += db.rpc("sl_apply_breakdowns", rows=breakdowns[i:i + 500]) or 0
+    log(f"{saved} answers saved ({sum(r['shown'] for r in rows)} shown), {written} breakdowns saved, {bad} unusable")
     return saved

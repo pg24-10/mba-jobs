@@ -66,6 +66,7 @@ def main():
     p.add_argument("--minutes", type=float, help="linkedin: stop after this long")
     p.add_argument("--parts", type=int, default=20, help="check-export: how many files")
     p.add_argument("--size", type=int, default=100, help="check-export: roles per file")
+    p.add_argument("--thin", action="store_true", help="check-export: shown roles with no breakdown instead")
     p.add_argument("--recheck", help="check-export: shown roles of these types instead (comma-separated)")
     a = p.parse_args()
     db = DB()
@@ -75,7 +76,8 @@ def main():
         "bridge": lambda: run(db, "bridge", lambda: collect.bridge(db)),
         "boards": lambda: run(db, "boards", lambda: collect.boards(db)),
         "linkedin": lambda: run(db, "linkedin", lambda: collect.linkedin(db, most=a.most, minutes=a.minutes)),
-        "check-export": lambda: check.export(db, a.parts, a.size, recheck=a.recheck),
+        "check-export": lambda: (check.export_thin(db, a.parts, a.size) if a.thin
+                                 else check.export(db, a.parts, a.size, recheck=a.recheck)),
         "check-import": lambda: check.import_answers(db),
         "report": lambda: report(db),
     }

@@ -22,6 +22,13 @@ You are given a batch file (JSON list of roles) and an output file.
    - `reason`: under 15 words, why
    - `summary`: when role_type is not `none`, one plain sentence (under 30 words)
      on what the person will do; otherwise null
+   - `duties`, `looking_for`, `skills`: only when role_type is not `none` and `about`
+     says enough to fill them; otherwise leave all three out.
+     `duties` is 3 to 5 short lines on what the job is, each starting with a verb.
+     `looking_for` is 2 to 4 short lines on the experience, education and background
+     asked for. `skills` is up to 8 skills or tools the post names, a few words each.
+     Write them in your own plain words, under 20 words a line, using only what the
+     post says. Never guess, and leave out company boilerplate and benefits.
 
 Use `none` when the role is not one a business-school graduate would be hired for:
 - hands-on specialist work: coding, configuring a software tool (SAP, Salesforce,
