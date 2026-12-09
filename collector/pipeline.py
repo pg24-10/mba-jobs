@@ -556,8 +556,7 @@ def collect_weekday(db, since, log, flush=None, deadline=None):
         ids = [f"linkedin:{r['linkedin_id']}" for r in batch if r.get("linkedin_id")]
         rows = []
         for i in range(0, len(ids), 100):
-            rows += db.select("jobs", {"select": "dedupe_key,source_ids",
-                                       "source_ids": "ov.{" + ",".join(ids[i:i + 100]) + "}"})
+            rows += db.rpc("jobs_by_source_ids", ids=ids[i:i + 100]) or []
         by_id = {s: r["dedupe_key"] for r in rows for s in r["source_ids"] or []}
         for r in batch:
             key = by_id.get(f"linkedin:{r.get('linkedin_id')}")

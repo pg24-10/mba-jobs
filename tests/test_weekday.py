@@ -84,9 +84,9 @@ class _FakeDB:
     def known_source_ids(self, ids):
         return self.known & set(ids)
 
-    def select(self, table, params):
-        wanted = set(params["source_ids"][4:-1].split(","))
-        return [j for j in self.jobs if wanted & set(j["source_ids"])]
+    def rpc(self, fn, ids):
+        assert fn == "jobs_by_source_ids"
+        return [j for j in self.jobs if set(ids) & set(j["source_ids"])]
 
 
 def _site(monkeypatch, pages, listed):
