@@ -195,6 +195,17 @@ never_functions: [technology]
 # Roles not seen for this many days stop showing.
 stale_after_days: 7
 
+# Roles posted longer ago than this stop showing. The database enforces it (migration 018,
+# sl_open); the number here keeps the checker and the fill step from working on roles past it.
+max_age_days: 31
+
+# Shown roles whose stored posting text is shorter than `thin_text` characters get their
+# original posting opened (LinkedIn, Naukri) to fetch the full text and the experience asked for.
+fill:
+  per_run: 150
+  thin_text: 300
+  naukri_delay_seconds: 4
+
 # Company boards: read every current India job, however old, up to this many days.
 board_days: 120
 

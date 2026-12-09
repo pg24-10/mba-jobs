@@ -8,11 +8,15 @@ const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!.replace(/\/rest\/v
   auth: { persistSession: false, autoRefreshToken: false },
 });
 
-export type Role = {
+type Row = {
   id: number; company_id: number; company: string; title: string; location_city: string | null;
   work_mode: string | null; links: string[]; posted_at: string | null; first_seen_at: string;
   experience_min: number | null; experience_max: number | null; role_type: string; summary: string | null;
 };
+/** One city a role is offered in, with that city's own posting. */
+export type Place = { id: number; city: string | null; work_mode: string | null; links: string[] };
+/** A listing: one role at one company, in every city it is offered in. */
+export type Role = Row & { places: Place[] };
 export type Company = { id: number; name: string; company_key: string; sector: string };
 
 // Same keys and names as config/shortlist.yaml.
@@ -45,13 +49,38 @@ async function all<T>(table: string, cols: string, order: string): Promise<T[]> 
   }
 }
 
-let cache: Promise<{ roles: Role[]; companies: Company[] }> | null = null;
+type Data = { roles: Role[]; companies: Company[] };
+let cache: Promise<Data> | null = null;
+let ready: Data | null = null;          // kept so a page you come back to draws at once, at full height
 function load() {
-  cache ??= Promise.all([all<Role>("sl_roles", COLS, "id"), all<Company>("sl_companies", "id,name,company_key,sector", "id")])
-    .then(([roles, companies]) => ({ roles: mix(roles), companies }));
+  cache ??= Promise.all([all<Row>("sl_roles", COLS, "id"), all<Company>("sl_companies", "id,name,company_key,sector", "id")])
+    .then(([rows, companies]) => (ready = { roles: mix(combine(rows)), companies }));
   cache.catch(() => { cache = null; });
   return cache;
 }
+
+/** The same role posted once per city becomes one listing with every city on it. */
+function combine(rows: Row[]): Role[] {
+  const groups = new Map<string, Row[]>();
+  for (const r of rows) {
+    const key = `${r.company_id}|${r.title.toLowerCase().replace(/\s+/g, " ").trim()}`;
+    groups.set(key, [...(groups.get(key) ?? []), r]);
+  }
+  return [...groups.values()].map((g) => {
+    g.sort((a, b) => place(a).localeCompare(place(b)) || a.id - b.id);
+    const lead = g.find((r) => r.summary) ?? g[0];
+    const stated = g.find((r) => r.experience_min != null || r.experience_max != null) ?? lead;
+    return {
+      ...lead,
+      experience_min: stated.experience_min, experience_max: stated.experience_max,
+      posted_at: g.map(when).sort().at(-1)!,
+      places: g.map((r) => ({ id: r.id, city: r.location_city, work_mode: r.work_mode, links: r.links })),
+    };
+  });
+}
+
+export const place = (r: { location_city?: string | null; city?: string | null; work_mode: string | null }) =>
+  r.location_city ?? r.city ?? (r.work_mode === "remote" ? "Remote" : "India");
 
 /** Companies take turns, A to Z, so one large employer never fills the page: every company's
  *  first role (by title), then every company's second, and so on. */
@@ -67,10 +96,13 @@ export type Detail = {
   salary_min_lpa: number | null; salary_max_lpa: number | null; employment_type: string | null;
 };
 /** The breakdown shown on a job page. Roles found only on a company's own board have none yet. */
-export async function detail(role: number): Promise<Detail | null> {
-  const { data, error } = await sb.rpc("sl_role_detail", { role });
-  if (error) throw new Error(error.message);
-  return (data as Detail[] | null)?.[0] ?? null;
+export async function detail(role: Role): Promise<Detail | null> {
+  const got = await Promise.all(role.places.map(async (p) => {
+    const { data, error } = await sb.rpc("sl_role_detail", { role: p.id });
+    if (error) throw new Error(error.message);
+    return (data as Detail[] | null)?.[0] ?? null;
+  }));
+  return got.find((d) => d?.duties.length) ?? got.find(Boolean) ?? null;   // any city's write-up will do
 }
 
 /** Where a posting link leads, for the button on a job page. */
@@ -78,14 +110,16 @@ export function siteOf(link: string) {
   const host = (() => { try { return new URL(link).hostname; } catch { return ""; } })();
   if (host.includes("linkedin")) return "LinkedIn";
   if (host.includes("naukri")) return "Naukri";
+  if (host.includes("indeed")) return "Indeed";
+  if (host.includes("iimjobs")) return "iimjobs";
   return "the company's site";
 }
 
 /** When a role appeared: the posting date when the source gave one, else the day we found it. */
-export const when = (r: Role) => r.posted_at ?? r.first_seen_at;
+export const when = (r: Row) => r.posted_at ?? r.first_seen_at;
 
 export function useData() {
-  const [state, set] = useState<{ roles: Role[]; companies: Company[] } | null>(null);
+  const [state, set] = useState<Data | null>(ready);
   const [error, setError] = useState<string | null>(null);
   useEffect(() => { load().then(set, (e) => setError(String(e.message ?? e))); }, []);
   return { ...state, error, loading: !state && !error };
@@ -109,4 +143,17 @@ export function years(r: Role) {
   if (a == null && b == null) return null;
   if (a != null && b != null && a !== b) return `${a}–${b} years`;
   return `${a ?? b}${a != null && b == null ? "+" : ""} years`;
+}
+
+/** "I have this much experience": a role fits when its range reaches into the band.
+ *  A role that only gives a minimum ("5+ years") is read as that and the three years above. */
+export const BANDS: Record<string, [string, number, number]> = {
+  "0-2": ["Under 2 years", 0, 2], "2-4": ["2–4 years", 2, 4], "4-6": ["4–6 years", 4, 6], "6+": ["6+ years", 6, 99],
+};
+export function fits(r: Role, band: string) {
+  const b = BANDS[band];
+  if (!b) return true;
+  if (r.experience_min == null && r.experience_max == null) return false;
+  const low = r.experience_min ?? 0, high = r.experience_max ?? low + 3;
+  return low < b[2] && high >= b[1];
 }

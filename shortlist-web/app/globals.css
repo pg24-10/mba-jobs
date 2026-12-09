@@ -7,9 +7,6 @@ a { color: inherit; text-decoration: none; }
 .top { border-bottom: 3px double var(--ink); padding: 26px 0 14px; display: flex; align-items: flex-end; justify-content: space-between; gap: 20px; }
 .brand { font-size: 44px; line-height: 1; letter-spacing: -0.02em; font-weight: 700; display: block; }
 .strap { color: var(--soft); font-style: italic; margin-top: 6px; }
-.pages { display: flex; gap: 22px; font-size: 13px; text-transform: uppercase; letter-spacing: 0.09em; }
-.pages a { color: var(--soft); padding-bottom: 3px; }
-.pages a.on { color: var(--ink); border-bottom: 2px solid var(--accent); }
 .dateline { display: flex; justify-content: space-between; font-size: 12px; text-transform: uppercase; letter-spacing: 0.09em; color: var(--soft); padding: 8px 0; border-bottom: 1px solid var(--rule); min-height: 35px; }
 h1 { font-size: 40px; line-height: 1.12; margin: 0 0 10px; font-weight: 600; letter-spacing: -0.015em; }
 .note { color: var(--soft); padding: 40px 0; text-align: center; }
@@ -23,6 +20,7 @@ h1 { font-size: 40px; line-height: 1.12; margin: 0 0 10px; font-weight: 600; let
 .tools input, .tools select { font: inherit; font-size: 14px; padding: 7px 10px; border: 1px solid var(--rule); background: #fffdf8; border-radius: 3px; color: var(--ink); }
 .tools input { flex: 1; min-width: 0; }
 .tools .count { color: var(--soft); font-size: 13px; white-space: nowrap; }
+.clear { font: inherit; font-size: 13px; color: var(--accent); background: none; border: 0; padding: 6px 0 0; cursor: pointer; text-decoration: underline; }
 .row { display: grid; grid-template-columns: 170px 1fr 170px; gap: 24px; padding: 16px 0; border-bottom: 1px solid var(--rule); }
 .row:hover { background: var(--wash); margin: 0 -14px; padding: 16px 14px; }
 .co { font-size: 13px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; padding-top: 4px; }
@@ -63,21 +61,19 @@ h1 { font-size: 40px; line-height: 1.12; margin: 0 0 10px; font-weight: 600; let
 .more { margin-top: 10px; border-top: 1px solid var(--ink); padding-top: 18px; }
 .more .kicker { margin-top: 0; }
 
-/* companies */
-.pagehead { padding: 26px 0 18px; border-bottom: 1px solid var(--ink); }
-.pagehead h1 { margin: 0; }
-.pagehead p { margin: 6px 0 0; color: var(--soft); font-style: italic; font-size: 17px; }
-h2.sector { font-size: 12px; text-transform: uppercase; letter-spacing: 0.12em; color: var(--accent); margin: 28px 0 0; padding-bottom: 6px; border-bottom: 1px solid var(--rule); }
-.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 0 28px; }
-.cocard { display: flex; justify-content: space-between; gap: 8px; padding: 8px 0; border-bottom: 1px dotted var(--rule); }
-.cocard:hover { color: var(--accent); }
-.cocard .n { color: var(--soft); font-size: 13px; white-space: nowrap; }
-.cocard.none { color: var(--soft); }
+.places { margin-bottom: 10px; border-top: 1px solid var(--ink); }
+.places .lab { font-size: 11px; text-transform: uppercase; letter-spacing: 0.1em; color: var(--soft); padding: 8px 0 4px; }
+.places > div:not(.lab) { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; padding: 8px 0; border-bottom: 1px dotted var(--rule); }
+.places span { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 2px 12px; }
+.places a { font-size: 13px; font-weight: 600; color: var(--accent); white-space: nowrap; }
+.places a:hover { text-decoration: underline; }
+.closed { max-width: 520px; margin: 0 auto; padding: 70px 0; text-align: center; }
+.closed p { color: var(--soft); font-size: 18px; margin: 0 0 26px; }
+.closed .apply { display: inline-block; padding: 12px 26px; }
 
 @media (max-width: 760px) {
   .wrap { padding: 0 18px 60px; }
-  .top { display: block; } .pages { margin-top: 14px; }
-  .row { grid-template-columns: 1fr; gap: 4px; } .facts { text-align: left; }
+    .row { grid-template-columns: 1fr; gap: 4px; } .facts { text-align: left; }
   .cols { grid-template-columns: 1fr; gap: 28px; } .side { border: 0; padding: 0; position: static; }
   h1 { font-size: 30px; } .tools { flex-wrap: wrap; } .tools input { flex-basis: 100%; }
 }

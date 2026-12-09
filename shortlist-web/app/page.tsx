@@ -1,4 +1,5 @@
 "use client";
+import { Suspense } from "react";
 import { useData } from "@/lib/data";
 import { RoleList } from "./roles";
 
@@ -8,7 +9,7 @@ export default function Page() {
     <>
       {loading && <p className="note">Loading roles…</p>}
       {error && <p className="note">Could not load roles: {error}</p>}
-      {roles && companies && <RoleList roles={roles} companies={companies} />}
+      {roles && companies && <Suspense><RoleList roles={roles} companies={companies} /></Suspense>}
     </>
   );
 }

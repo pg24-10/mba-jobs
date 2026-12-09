@@ -1,11 +1,14 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { Dateline, Pages } from "./chrome";
+import { Dateline } from "./chrome";
 import "./globals.css";
 
+const about = "Open roles at a chosen list of companies, checked for fit with an MBA and a few years of experience.";
 export const metadata: Metadata = {
-  title: "Shortlist",
-  description: "Open roles at a chosen list of companies, checked for fit with an MBA and a few years of experience.",
+  metadataBase: new URL("https://mba-shortlist.vercel.app"),
+  title: { default: "Shortlist", template: "%s · Shortlist" },
+  description: about,
+  openGraph: { title: "Shortlist", description: about, siteName: "Shortlist", type: "website" },
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
@@ -18,7 +21,6 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
               <Link href="/" className="brand serif">Shortlist</Link>
               <div className="strap serif">Roles worth an MBA&rsquo;s time, at companies worth working for.</div>
             </div>
-            <Pages />
           </header>
           <Dateline />
           <main>{children}</main>

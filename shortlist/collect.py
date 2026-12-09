@@ -268,6 +268,65 @@ def linkedin(db, log=print, most=None, minutes=None):
     return save(db, rows, None, log) if rows else (0, 0)
 
 
+# ------------------------------------------------------------------ fill
+
+def fill(db, log=print, most=None):
+    """Open the original posting of shown roles that have too little text to write up, and keep
+    the full text and the experience it asks for. Each posting is opened once (filled_at)."""
+    s, days = cfg()["fill"], cfg()["max_age_days"]
+    since = (now() - timedelta(days=days)).isoformat()
+    roles = [r for r in db.select("sl_roles", {
+                 "select": "id,source_ids,brief,experience_min,experience_max,employment_type,posted_at,first_seen_at",
+                 "shown": "is.true", "is_stale": "is.false", "filled_at": "is.null", "order": "id.desc"})
+             if len(r["brief"] or "") < s["thin_text"] and (r["posted_at"] or r["first_seen_at"]) >= since
+             and any(i.startswith(("linkedin:", "naukri:")) for i in r["source_ids"])]
+    roles = roles[: most or s["per_run"]]
+    li, nk, down = li_source.LinkedIn(log=log), None, set()
+    got = years = 0
+    for r in roles:
+        text, kind, reached = "", None, False
+        for sid in r["source_ids"]:
+            site, _, key = sid.partition(":")
+            if site in down or site not in ("linkedin", "naukri"):
+                continue
+            try:
+                if site == "linkedin":
+                    info = li.detail(key)
+                else:
+                    if nk is None:
+                        from collector.sources.jobspy_sources import NaukriPages
+                        nk = NaukriPages(s["naukri_delay_seconds"])
+                    info = nk.details(key.removeprefix("nk-"))
+            except li_source.Blocked as e:
+                log(f"  {site} stopped early: {e}")
+                down.add(site)
+                continue
+            reached = True
+            if info and len(info.get("description") or "") > len(text):
+                text, kind = info["description"], info.get("employment_type")
+            if len(text) >= s["thin_text"]:
+                break
+        if not reached:
+            if down >= {"linkedin", "naukri"}:
+                break
+            continue                               # its site is blocked today; try another day
+        new = {"filled_at": now().isoformat()}
+        brief = (trim_requirements(text) or "")[:4000] if text else ""
+        if len(brief) > len(r["brief"] or ""):
+            new["brief"] = brief
+            got += 1
+        if text and r["experience_min"] is None and r["experience_max"] is None:
+            low, high = experience_range(text)
+            if low is not None or high is not None:
+                new["experience_min"], new["experience_max"] = low, high
+                years += 1
+        if kind and not r["employment_type"]:
+            new["employment_type"] = kind
+        db.update("sl_roles", {"id": r["id"]}, new)
+    log(f"  fill: {len(roles)} thin roles, fuller text for {got}, experience found for {years}")
+    return got, years
+
+
 def mark_stale(db, log=print):
     n = db.rpc("sl_mark_stale", days=cfg()["stale_after_days"])
     log(f"  {n} roles not seen lately marked stale")

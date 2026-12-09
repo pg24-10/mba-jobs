@@ -5,7 +5,8 @@
   bridge           copy the first system's live jobs at list companies
   boards           read the companies' own careers boards
   linkedin         search LinkedIn company by company
-  daily            what the scheduled run does: boards, linkedin, bridge, stale marking
+  fill             open the original posting of shown roles with too little text
+  daily            what the scheduled run does: boards, linkedin, bridge, fill, stale marking
   check-export     write the roles waiting for Claude to files
   check-import     save Claude's answers
   report           counts
@@ -62,11 +63,12 @@ def report(db):
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("command")
-    p.add_argument("--most", type=int, help="linkedin / find-boards: how many companies")
+    p.add_argument("--most", type=int, help="linkedin / find-boards: how many companies; fill: how many roles")
     p.add_argument("--minutes", type=float, help="linkedin: stop after this long")
     p.add_argument("--parts", type=int, default=20, help="check-export: how many files")
     p.add_argument("--size", type=int, default=100, help="check-export: roles per file")
     p.add_argument("--thin", action="store_true", help="check-export: shown roles with no breakdown instead")
+    p.add_argument("--unread", action="store_true", help="check-export: shown roles a rule let in, unread by Claude")
     p.add_argument("--recheck", help="check-export: shown roles of these types instead (comma-separated)")
     a = p.parse_args()
     db = DB()
@@ -76,13 +78,15 @@ def main():
         "bridge": lambda: run(db, "bridge", lambda: collect.bridge(db)),
         "boards": lambda: run(db, "boards", lambda: collect.boards(db)),
         "linkedin": lambda: run(db, "linkedin", lambda: collect.linkedin(db, most=a.most, minutes=a.minutes)),
-        "check-export": lambda: (check.export_thin(db, a.parts, a.size) if a.thin
+        "fill": lambda: run(db, "fill", lambda: collect.fill(db, most=a.most)),
+        "check-export": lambda: (check.export_unread(db, a.parts, a.size) if a.unread else
+                                 check.export_thin(db, a.parts, a.size) if a.thin
                                  else check.export(db, a.parts, a.size, recheck=a.recheck)),
         "check-import": lambda: check.import_answers(db),
         "report": lambda: report(db),
     }
     if a.command == "daily":
-        for step in ("boards", "linkedin", "bridge"):
+        for step in ("boards", "linkedin", "bridge", "fill"):
             try:
                 steps[step]()
             except Exception as e:                 # one step failing never stops the others

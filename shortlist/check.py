@@ -8,6 +8,7 @@ rules could not place is not shown.
 """
 
 import json
+from datetime import datetime, timedelta, timezone
 
 from collector.settings import DATA, config
 from collector.text import excluded_by, fold, phrase_pattern
@@ -120,14 +121,46 @@ def export(db, parts, size, log=print, recheck=None):
     return _write(rows, size, log, "waiting")
 
 
+def export_unread(db, parts, size, log=print):
+    """Write the shown roles a rule let in without Claude reading the posting, with the posting
+    text, so each is judged on what the job is and not only on its title."""
+    companies = {c["id"]: c for c in db.select("sl_companies", {"select": "id,sector"})}
+    sectors = cfg()["sectors"]
+    since = (datetime.now(timezone.utc) - timedelta(days=cfg()["max_age_days"])).isoformat()
+    roles = [r for r in db.select("sl_roles", {
+                 "select": "id,company_id,company,title,location_city,experience_min,experience_max,brief,"
+                           "old_job_id,posted_at,first_seen_at",
+                 "shown": "is.true", "is_stale": "is.false", "check_by": "eq.rule", "order": "id.desc"})
+             if (r["posted_at"] or r["first_seen_at"]) >= since]
+    old, ids = {}, [r["old_job_id"] for r in roles if r["old_job_id"]]
+    for i in range(0, len(ids), 150):
+        for j in db.select("jobs", {"select": "id,description_trimmed",
+                                    "id": f"in.({','.join(map(str, ids[i:i + 150]))})"}):
+            old[j["id"]] = j["description_trimmed"] or ""
+    rows, short = [], 0
+    for r in roles:
+        text = max(r["brief"] or "", old.get(r["old_job_id"]) or "", key=len)
+        if len(text) < MIN_TEXT:                   # nothing to read yet; the fill step comes first
+            short += 1
+            continue
+        rows.append({"id": r["id"], "company": r["company"],
+                     "sector": sectors.get(companies.get(r["company_id"], {}).get("sector"), ""),
+                     "title": r["title"], "city": r["location_city"],
+                     "years": [r["experience_min"], r["experience_max"]], "about": text[:2500]})
+    log(f"{short} more have too little posting text to judge from")
+    return _write(rows[: parts * size], size, log, "let in by a rule, unread")
+
+
 MIN_TEXT = 300      # below this a posting says too little to write a breakdown from
 
 
 def export_thin(db, parts, size, log=print):
     """Write the shown roles with no breakdown anywhere (not the first system's, not their
     own) and enough posting text to write one from."""
-    roles = db.select("sl_roles", {"select": "id,company,title,brief,old_job_id,summary", "shown": "is.true",
-                                   "is_stale": "is.false", "duties": "eq.{}", "order": "id.desc"})
+    roles = db.select("sl_roles", {"select": "id,company,title,brief,old_job_id,summary,posted_at,first_seen_at",
+                                   "shown": "is.true", "is_stale": "is.false", "duties": "eq.{}", "order": "id.desc"})
+    since = (datetime.now(timezone.utc) - timedelta(days=cfg()["max_age_days"])).isoformat()
+    roles = [r for r in roles if (r.get("posted_at") or r.get("first_seen_at") or since) >= since]   # past it: hidden anyway
     old, ids = {}, [r["old_job_id"] for r in roles if r["old_job_id"]]
     for i in range(0, len(ids), 150):
         for j in db.select("jobs", {"select": "id,duties,description_trimmed",

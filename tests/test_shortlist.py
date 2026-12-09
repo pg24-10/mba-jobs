@@ -71,3 +71,37 @@ def test_rules_strong_signals_go_to_claude():
     assert decide("Analyst", old={"function": "finance", "seniority": "entry", "fit_score": 3})[0] is False
     assert decide("Manager - Stress Testing", experience_min=3)[0] is not False
     assert decide("Automation Testing Lead", experience_min=3)[0] is False
+
+
+def test_fill_keeps_fuller_text_and_experience(monkeypatch):
+    """A thin role gets its posting opened once; the text and the years it asks for are kept."""
+    from datetime import datetime, timezone
+    from shortlist import collect
+
+    today = datetime.now(timezone.utc).isoformat()
+    thin = {"id": 1, "source_ids": ["linkedin:77"], "brief": "short", "experience_min": None,
+            "experience_max": None, "employment_type": None, "posted_at": today, "first_seen_at": today}
+    other = dict(thin, id=2, source_ids=["iimjobs:5"])          # no posting we can open
+
+    class DB:
+        saved = {}
+        def select(self, table, params):
+            return [thin, other]
+        def update(self, table, match, values):
+            self.saved[match["id"]] = values
+
+    class LI:
+        def __init__(self, log=print): pass
+        def detail(self, key):
+            assert key == "77"
+            return {"description": "You will lead pricing work for the region. " * 12
+                                   + "We need 4-6 years of experience in consulting.",
+                    "employment_type": "Full-time"}
+
+    monkeypatch.setattr(collect.li_source, "LinkedIn", LI)
+    db = DB()
+    assert collect.fill(db, log=lambda *_: None) == (1, 1)
+    new = db.saved[1]
+    assert len(new["brief"]) > 300 and new["filled_at"] and new["employment_type"] == "Full-time"
+    assert (new["experience_min"], new["experience_max"]) == (4, 6)
+    assert 2 not in db.saved
