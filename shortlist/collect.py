@@ -270,28 +270,40 @@ def linkedin(db, log=print, most=None, minutes=None):
 
 # ------------------------------------------------------------------ fill
 
+FILL_SITES = ("linkedin:", "naukri:", "iimjobs:")     # postings the fill step can open
+
+
 def fill(db, log=print, most=None):
     """Open the original posting of shown roles that have too little text to write up, and keep
-    the full text and the experience it asks for. Each posting is opened once (filled_at)."""
+    the full text and the experience it asks for. Each posting is opened once (filled_at).
+    LinkedIn and Naukri are plain requests; IIMjobs pages need a headless browser."""
     s, days = cfg()["fill"], cfg()["max_age_days"]
     since = (now() - timedelta(days=days)).isoformat()
     roles = [r for r in db.select("sl_roles", {
-                 "select": "id,source_ids,brief,experience_min,experience_max,employment_type,posted_at,first_seen_at",
+                 "select": "id,source_ids,links,brief,experience_min,experience_max,employment_type,posted_at,first_seen_at",
                  "shown": "is.true", "is_stale": "is.false", "filled_at": "is.null", "order": "id.desc"})
              if len(r["brief"] or "") < s["thin_text"] and (r["posted_at"] or r["first_seen_at"]) >= since
-             and any(i.startswith(("linkedin:", "naukri:")) for i in r["source_ids"])]
+             and any(i.startswith(FILL_SITES) for i in r["source_ids"])]
     roles = roles[: most or s["per_run"]]
-    li, nk, down = li_source.LinkedIn(log=log), None, set()
+    li, nk, iim, down = li_source.LinkedIn(log=log), None, None, set()
     got = years = 0
     for r in roles:
         text, kind, reached = "", None, False
         for sid in r["source_ids"]:
             site, _, key = sid.partition(":")
-            if site in down or site not in ("linkedin", "naukri"):
+            if site in down or not sid.startswith(FILL_SITES):
                 continue
             try:
                 if site == "linkedin":
                     info = li.detail(key)
+                elif site == "iimjobs":
+                    url = next((u for u in r.get("links") or [] if "iimjobs.com/j/" in u), None)
+                    if not url:
+                        continue
+                    if iim is None:
+                        from collector.sources.iimjobs import IIMPages
+                        iim = IIMPages()
+                    info = iim.details(url)
                 else:
                     if nk is None:
                         from collector.sources.jobspy_sources import NaukriPages
@@ -307,7 +319,7 @@ def fill(db, log=print, most=None):
             if len(text) >= s["thin_text"]:
                 break
         if not reached:
-            if down >= {"linkedin", "naukri"}:
+            if down >= {i.rstrip(":") for i in FILL_SITES}:
                 break
             continue                               # its site is blocked today; try another day
         new = {"filled_at": now().isoformat()}
@@ -323,6 +335,8 @@ def fill(db, log=print, most=None):
         if kind and not r["employment_type"]:
             new["employment_type"] = kind
         db.update("sl_roles", {"id": r["id"]}, new)
+    if iim is not None:
+        iim.close()
     log(f"  fill: {len(roles)} thin roles, fuller text for {got}, experience found for {years}")
     return got, years
 

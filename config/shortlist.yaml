@@ -200,7 +200,7 @@ stale_after_days: 7
 max_age_days: 31
 
 # Shown roles whose stored posting text is shorter than `thin_text` characters get their
-# original posting opened (LinkedIn, Naukri) to fetch the full text and the experience asked for.
+# original posting opened (LinkedIn, Naukri, IIMjobs) to fetch the full text and the experience asked for.
 fill:
   per_run: 150
   thin_text: 300

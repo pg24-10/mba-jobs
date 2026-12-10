@@ -105,3 +105,56 @@ def test_fill_keeps_fuller_text_and_experience(monkeypatch):
     assert len(new["brief"]) > 300 and new["filled_at"] and new["employment_type"] == "Full-time"
     assert (new["experience_min"], new["experience_max"]) == (4, 6)
     assert 2 not in db.saved
+
+
+def test_iimjobs_posting_text_is_what_sits_between_the_button_rows():
+    from collector.sources.iimjobs import posting_text
+
+    page = "Search Jobs\nAcme - Manager\n5 - 10 yrs\nApply\nSave\n\nYou will run pricing.\n\nApply\nSave\n\nSimilar Jobs"
+    assert posting_text(page) == "You will run pricing."
+    assert posting_text("Search Jobs\nThis job is no longer available") is None
+    assert posting_text("Header\nApply\nSave\n\n\nApply\nSave\nSimilar Jobs") is None
+    branded = ("Search Jobs\nAcme - Zonal Manager\n8 - 10 yrs\nDelhi\n\nPosted 1 day ago\nSales\nPharma Sales\n\n"
+               "Your Tasks:\n\nDrive sales for the region.\n\nRead more\n\nAbout the Company\n\nAcme")
+    assert posting_text(branded) == "Your Tasks:\n\nDrive sales for the region."
+
+
+def test_fill_opens_iimjobs_postings_by_their_link(monkeypatch):
+    """An IIMjobs role is opened through its posting link; without a browser it waits for another day."""
+    from datetime import datetime, timezone
+    from collector.sources import Blocked, iimjobs
+    from shortlist import collect
+
+    today = datetime.now(timezone.utc).isoformat()
+    role = {"id": 3, "source_ids": ["iimjobs:9"], "links": ["https://www.iimjobs.com/j/acme-manager-9"],
+            "brief": "short", "experience_min": 5, "experience_max": 10, "employment_type": None,
+            "posted_at": today, "first_seen_at": today}
+
+    class DB:
+        def __init__(self): self.saved = {}
+        def select(self, table, params): return [role]
+        def update(self, table, match, values): self.saved[match["id"]] = values
+
+    class LI:
+        def __init__(self, log=print): pass
+
+    class Pages:
+        closed = False
+        def details(self, url):
+            assert url == role["links"][0]
+            return {"description": "You will own client delivery across projects. " * 10}
+        def close(self): Pages.closed = True
+
+    class NoBrowser(Pages):
+        def details(self, url): raise Blocked("no browser")
+
+    monkeypatch.setattr(collect.li_source, "LinkedIn", LI)
+    monkeypatch.setattr(iimjobs, "IIMPages", Pages)
+    db = DB()
+    assert collect.fill(db, log=lambda *_: None) == (1, 0)
+    assert len(db.saved[3]["brief"]) > 300 and db.saved[3]["filled_at"] and Pages.closed
+
+    monkeypatch.setattr(iimjobs, "IIMPages", NoBrowser)
+    db = DB()
+    assert collect.fill(db, log=lambda *_: None) == (0, 0)
+    assert db.saved == {}

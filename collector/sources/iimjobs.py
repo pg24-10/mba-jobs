@@ -2,8 +2,10 @@
 
 robots.txt asks for 10 seconds between requests, so that is the pace. The feed
 has no description; IIMjobs' own role tags are passed to Claude instead.
+IIMPages reads the full text off a posting page for the Shortlist fill step.
 """
 
+import re
 import time
 from datetime import datetime, timezone
 
@@ -87,3 +89,69 @@ def to_raw(job):
         "work_mode_hint": "remote" if job.get("workFromHome") else None,
         "apply_on_company_site": bool(job.get("applyUrl")) or None,
     }
+
+
+def posting_text(page_text):
+    """The job text out of a posting page's visible text, or None when the page has no
+    posting (closed, removed). Two layouts: the usual one has the text between two
+    "Apply / Save" button rows; a company-branded one has it after the "Posted ..." line
+    and its tags, cut short at "Read more" (the opening part is enough to write from)."""
+    parts = page_text.split("Apply\nSave")
+    if len(parts) >= 3:
+        return parts[1].strip() or None
+    m = re.search(r"^Posted .*\n(?:.+\n)*\n", page_text, re.M)       # the line, its tags, a gap
+    if not m:
+        return None
+    rest = page_text[m.end():]
+    ends = [i for i in (rest.find("\nRead more\n"), rest.find("\nAbout the Company\n")) if i >= 0]
+    return (rest[:min(ends)].strip() or None) if ends else None
+
+
+class IIMPages:
+    """IIMjobs posting pages, one at a time at the robots.txt pace. The job text is put on
+    the page by its own script, so the page is opened in a headless browser (Playwright)
+    and its visible text read; nothing is clicked. Raises Blocked when Playwright or its
+    browser is missing, so the caller can leave these roles for another day."""
+
+    def __init__(self, delay=None):
+        self.delay = float(config("settings")["iimjobs"]["delay_seconds"]) if delay is None else delay
+        self.wait = 15                                  # seconds to give a page to show its job
+        self.requests, self._last, self._play, self._page = 0, 0.0, None, None
+
+    def _open(self):
+        from . import Blocked
+        try:
+            from playwright.sync_api import sync_playwright
+            self._play = sync_playwright().start()
+            self._page = self._play.chromium.launch(headless=True).new_page()
+        except Exception as e:
+            self.close()
+            raise Blocked(f"no browser to read IIMjobs pages with ({type(e).__name__})")
+
+    def details(self, url):
+        """{"description": text} for one posting page, or None when it shows no job."""
+        if self._page is None:
+            self._open()
+        time.sleep(max(0.0, self._last + self.delay - time.time()))
+        self._last = time.time()
+        self.requests += 1
+        try:
+            self._page.goto(url, wait_until="domcontentloaded", timeout=45000)
+        except Exception:
+            return None
+        text, until = None, time.time() + self.wait
+        while text is None and time.time() < until:     # the job text arrives a few seconds later
+            time.sleep(1)
+            try:
+                text = posting_text(self._page.inner_text("body"))
+            except Exception:                           # the page is still changing under us
+                pass
+        return {"description": text} if text else None
+
+    def close(self):
+        if self._play is not None:
+            try:
+                self._play.stop()
+            except Exception:
+                pass
+        self._play = self._page = None

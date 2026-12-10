@@ -13,6 +13,7 @@ dependencies = [
 
 [project.optional-dependencies]
 test = ["pytest"]
+pages = ["playwright"]      # a headless browser, for IIMjobs posting pages (shortlist fill)
 
 [project.scripts]
 mba-jobs = "collector.cli:main"

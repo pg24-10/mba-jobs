@@ -40,7 +40,9 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-      - run: pip install -e .
+      - run: pip install -e ".[pages]"
+      - name: Browser for IIMjobs posting pages
+        run: python -m playwright install --with-deps chromium
       - name: Collect
         run: python -u -m shortlist.cli daily --minutes 150 | tee run.log
       - name: Summary on the run page
