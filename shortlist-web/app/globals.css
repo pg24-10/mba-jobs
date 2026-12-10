@@ -20,7 +20,15 @@ h1 { font-size: 40px; line-height: 1.12; margin: 0 0 10px; font-weight: 600; let
 .tools input, .tools select { font: inherit; font-size: 14px; padding: 7px 10px; border: 1px solid var(--rule); background: #fffdf8; border-radius: 3px; color: var(--ink); }
 .tools input { flex: 1; min-width: 0; }
 .tools .count { color: var(--soft); font-size: 13px; white-space: nowrap; }
-.clear { font: inherit; font-size: 13px; color: var(--accent); background: none; border: 0; padding: 6px 0 0; cursor: pointer; text-decoration: underline; }
+.picks { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 8px 0 4px; }
+.picks button { font: inherit; font-size: 13px; padding: 4px 11px; border: 1px solid var(--rule); border-radius: 99px; background: none; color: var(--soft); cursor: pointer; }
+.picks button.on { background: var(--ink); border-color: var(--ink); color: var(--paper); }
+.picks button.clear { border: 0; padding: 4px 2px; color: var(--accent); text-decoration: underline; border-radius: 0; }
+.new { display: inline-block; vertical-align: middle; margin-left: 9px; font: 600 10px/1 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; text-transform: uppercase; letter-spacing: 0.1em; color: var(--paper); background: var(--accent); padding: 3px 6px; border-radius: 2px; position: relative; top: -2px; }
+.star { font: inherit; font-size: 19px; line-height: 1; background: none; border: 0; padding: 2px 0 2px 12px; color: var(--soft); cursor: pointer; vertical-align: middle; }
+.star:hover, .star.on { color: var(--accent); }
+.star.wide { display: block; width: 100%; font-size: 14px; font-weight: 600; padding: 10px; margin-bottom: 8px; border: 1px solid var(--rule); color: var(--ink); }
+.star.wide.on { border-color: var(--accent); color: var(--accent); }
 .row { display: grid; grid-template-columns: 170px 1fr 170px; gap: 24px; padding: 16px 0; border-bottom: 1px solid var(--rule); }
 .row:hover { background: var(--wash); margin: 0 -14px; padding: 16px 14px; }
 .co { font-size: 13px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; padding-top: 4px; }
@@ -70,6 +78,26 @@ h1 { font-size: 40px; line-height: 1.12; margin: 0 0 10px; font-weight: 600; let
 .closed { max-width: 520px; margin: 0 auto; padding: 70px 0; text-align: center; }
 .closed p { color: var(--soft); font-size: 18px; margin: 0 0 26px; }
 .closed .apply { display: inline-block; padding: 12px 26px; }
+
+/* how it works, footer */
+.how { font-size: 12px; text-transform: uppercase; letter-spacing: 0.09em; color: var(--soft); border-bottom: 1px solid var(--rule); white-space: nowrap; margin-bottom: 4px; }
+.how:hover, .foot a:hover { color: var(--accent); border-color: var(--accent); }
+.about { max-width: 720px; }
+.about .standfirst { padding-bottom: 24px; border-bottom: 1px solid var(--ink); }
+.steps { list-style: none; margin: 0 0 30px; padding: 0; counter-reset: step; }
+.steps li { counter-increment: step; position: relative; padding: 0 0 18px 58px; margin-bottom: 18px; border-bottom: 1px dotted var(--rule); }
+.steps li::before { content: counter(step); position: absolute; left: 0; top: -6px; font: 600 38px/1 "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif; color: var(--accent); }
+.steps h4 { margin: 0 0 6px; font: 600 20px/1.25 "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif; }
+.steps p { margin: 0; color: #4a443b; }
+.caveats { background: var(--wash); padding: 20px 24px 8px; }
+.caveats h4 { font-size: 12px; text-transform: uppercase; letter-spacing: 0.12em; margin: 0 0 6px; }
+.caveats ul { margin: 0; padding: 0; list-style: none; }
+.caveats li { padding: 7px 0 7px 22px; position: relative; border-bottom: 1px dotted var(--rule); }
+.caveats li:last-child { border: 0; }
+.caveats li::before { content: "—"; position: absolute; left: 0; color: var(--accent); }
+.foot { display: flex; justify-content: space-between; align-items: center; gap: 16px; margin-top: 64px; padding-top: 16px; border-top: 3px double var(--ink); font-size: 12px; text-transform: uppercase; letter-spacing: 0.09em; color: var(--soft); }
+.foot a { border-bottom: 1px solid var(--rule); }
+.stamp { text-transform: none; letter-spacing: 0; font-size: 14px; font-style: italic; color: var(--accent); border: 1.5px solid var(--accent); border-radius: 3px; padding: 5px 12px; transform: rotate(-2deg); background: #fffdf8; }
 
 @media (max-width: 760px) {
   .wrap { padding: 0 18px 60px; }

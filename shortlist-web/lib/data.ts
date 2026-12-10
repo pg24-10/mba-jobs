@@ -2,7 +2,7 @@
 // Everything the site reads comes from Supabase with the public key, which can see
 // only roles that passed the check and only the columns granted in 014_shortlist.sql.
 import { createClient } from "@supabase/supabase-js";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 
 const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!.replace(/\/rest\/v1\/?$/, "").replace(/\/$/, ""), process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!, {
   auth: { persistSession: false, autoRefreshToken: false },
@@ -117,6 +117,40 @@ export function siteOf(link: string) {
 
 /** When a role appeared: the posting date when the source gave one, else the day we found it. */
 export const when = (r: Row) => r.posted_at ?? r.first_seen_at;
+
+/** New means it appeared in the last three days. */
+export const isNew = (r: Row) => Date.now() - new Date(when(r)).getTime() < 3 * 86400000;
+
+// Saved roles are kept in this browser only: a list of role ids, no account.
+const SAVED = "sl:saved";
+const none = new Set<number>();
+let savedRaw: string | null = null, savedSet = none;
+const watchers = new Set<() => void>();
+function readSaved() {
+  let raw: string | null = null;
+  try { raw = localStorage.getItem(SAVED); } catch {}
+  if (raw !== savedRaw) {
+    savedRaw = raw;
+    try { savedSet = new Set((JSON.parse(raw ?? "[]") as unknown[]).filter((x): x is number => typeof x === "number")); } catch { savedSet = none; }
+  }
+  return savedSet;
+}
+function watch(fn: () => void) {
+  watchers.add(fn); window.addEventListener("storage", fn);
+  return () => { watchers.delete(fn); window.removeEventListener("storage", fn); };
+}
+/** The saved ids, and a way to save or drop a role. A role counts as saved in any of its cities. */
+export function useSaved() {
+  const ids = useSyncExternalStore(watch, readSaved, () => none);
+  const has = (r: Role) => r.places.some((p) => ids.has(p.id));
+  const toggle = (r: Role) => {
+    const next = new Set(readSaved());
+    if (has(r)) for (const p of r.places) next.delete(p.id); else next.add(r.id);
+    try { localStorage.setItem(SAVED, JSON.stringify([...next])); } catch {}
+    watchers.forEach((fn) => fn());
+  };
+  return { ids, has, toggle };
+}
 
 export function useData() {
   const [state, set] = useState<Data | null>(ready);

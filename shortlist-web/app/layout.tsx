@@ -21,9 +21,14 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
               <Link href="/" className="brand serif">Shortlist</Link>
               <div className="strap serif">Roles worth an MBA&rsquo;s time, at companies worth working for.</div>
             </div>
+            <Link href="/about" className="how">How it works</Link>
           </header>
           <Dateline />
           <main>{children}</main>
+          <footer className="foot">
+            <span><Link href="/about">How it works</Link></span>
+            <span className="stamp serif">Made by Pranav Gupta</span>
+          </footer>
         </div>
       </body>
     </html>

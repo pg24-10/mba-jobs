@@ -3,7 +3,7 @@ import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { ROLE_TYPES, SECTORS, ago, detail, place, siteOf, useData, vote, when, years, type Detail } from "@/lib/data";
-import { RoleRow, lastList } from "../../roles";
+import { RoleRow, Star, lastList } from "../../roles";
 
 export default function RoleView() {
   const id = Number(useParams().id);
@@ -84,6 +84,7 @@ export default function RoleView() {
               ))}
             </div>
           )}
+          <Star r={r} label />
           <button className="nfu" disabled={told} onClick={() => { setTold(true); vote(r.id, "not_for_us").catch(() => {}); }}>
             {told ? "Thanks, noted." : "Not a fit for this list? Tell us"}
           </button>
