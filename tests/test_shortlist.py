@@ -175,3 +175,24 @@ def test_large_tables_are_read_by_id_not_by_skipping_rows():
     db._send = send
     assert db.select_by_id("jobs", {"select": "id", "is_stale": "is.false"}, size=2) == table
     assert asked == ["gt.0", "gt.4", "gt.12"]
+
+
+def test_boards_step_can_take_only_or_leave_out_a_kind_of_board(monkeypatch):
+    from shortlist import collect
+    read = []
+
+    class Client:
+        def __init__(self, log=print): pass
+        def fetch(self, name, kind, token, since):
+            read.append(name)
+            return []
+    comps = [{"name": "A", "ats_type": "workday", "ats_token": "t"},
+             {"name": "B", "ats_type": "greenhouse", "ats_token": "t"},
+             {"name": "C", "ats_type": "none", "ats_token": None}]
+    monkeypatch.setattr(collect.ats_source, "ATS", Client)
+    monkeypatch.setattr(collect.co, "load", lambda db: comps)
+    monkeypatch.setattr(collect, "save", lambda db, rows, x, log: (0, 0))
+    collect.boards(None, log=lambda m: None, only=["workday"])
+    collect.boards(None, log=lambda m: None, skip=["workday"])
+    collect.boards(None, log=lambda m: None)
+    assert read == ["A", "B", "A", "B"]

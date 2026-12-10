@@ -169,10 +169,13 @@ def discover_boards(db, limit=None, log=print):
     return found
 
 
-def boards(db, log=print):
+def boards(db, log=print, only=None, skip=None):
+    """`only` and `skip` are lists of board kinds. Workday turns away GitHub's servers, so
+    the scheduled run there skips it and the Mac's nightly task reads only it."""
     since = now() - timedelta(days=cfg()["board_days"])
     client = ats_source.ATS(log=log)
-    list_ = [c for c in co.load(db) if c.get("ats_type") not in (None, "none") and c.get("ats_token")]
+    list_ = [c for c in co.load(db) if c.get("ats_type") not in (None, "none") and c.get("ats_token")
+             and (not only or c["ats_type"] in only) and c["ats_type"] not in (skip or ())]
     rows = []
     for c in list_:
         try:

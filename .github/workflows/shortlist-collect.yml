@@ -44,7 +44,7 @@ jobs:
       - name: Browser for IIMjobs posting pages
         run: python -m playwright install --with-deps chromium
       - name: Collect
-        run: python -u -m shortlist.cli daily --minutes 150 | tee run.log
+        run: python -u -m shortlist.cli daily --minutes 150 --skip workday | tee run.log
       - name: Summary on the run page
         if: always()
         run: |

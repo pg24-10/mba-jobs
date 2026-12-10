@@ -4,6 +4,12 @@ The rules in `shortlist/check.py` place most roles. Some wait for Claude (part A
 are let in by a rule and listed with no write-up on their page (part B). The nightly task
 does both, B also when nothing was waiting.
 
+First, the Workday boards. Workday turns away GitHub's servers, so the scheduled run
+there skips them and they are read from here:
+
+0. `.venv/bin/python -m shortlist.cli boards --only workday`
+   takes about an hour. If it fails, say so in the report and carry on.
+
 Part A, roles waiting for a judgement:
 
 1. `.venv/bin/python -m shortlist.cli check-export --parts 20 --size 100`

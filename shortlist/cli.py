@@ -3,7 +3,7 @@
   load-companies   read the private list file into sl_companies (Mac only)
   find-boards      look for a careers board at companies that have none
   bridge           copy the first system's live jobs at list companies
-  boards           read the companies' own careers boards
+  boards           read the companies' own careers boards (--only workday on the Mac)
   linkedin         search LinkedIn company by company
   fill             open the original posting of shown roles with too little text
   daily            what the scheduled run does: boards, linkedin, bridge, fill, stale marking
@@ -70,13 +70,16 @@ def main():
     p.add_argument("--thin", action="store_true", help="check-export: shown roles with no breakdown instead")
     p.add_argument("--unread", action="store_true", help="check-export: shown roles a rule let in, unread by Claude")
     p.add_argument("--recheck", help="check-export: shown roles of these types instead (comma-separated)")
+    p.add_argument("--only", help="boards: read only these kinds of board (comma-separated, e.g. workday)")
+    p.add_argument("--skip", help="boards / daily: leave these kinds of board out")
     a = p.parse_args()
+    kinds = lambda v: v.split(",") if v else None
     db = DB()
     steps = {
         "load-companies": lambda: load_companies(db),
         "find-boards": lambda: collect.discover_boards(db, a.most),
         "bridge": lambda: run(db, "bridge", lambda: collect.bridge(db)),
-        "boards": lambda: run(db, "boards", lambda: collect.boards(db)),
+        "boards": lambda: run(db, "boards", lambda: collect.boards(db, only=kinds(a.only), skip=kinds(a.skip))),
         "linkedin": lambda: run(db, "linkedin", lambda: collect.linkedin(db, most=a.most, minutes=a.minutes)),
         "fill": lambda: run(db, "fill", lambda: collect.fill(db, most=a.most)),
         "check-export": lambda: (check.export_unread(db, a.parts, a.size) if a.unread else
