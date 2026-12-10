@@ -158,3 +158,20 @@ def test_fill_opens_iimjobs_postings_by_their_link(monkeypatch):
     db = DB()
     assert collect.fill(db, log=lambda *_: None) == (0, 0)
     assert db.saved == {}
+
+
+def test_large_tables_are_read_by_id_not_by_skipping_rows():
+    """Each page asks for ids after the last one seen, so no page gets slower than the first."""
+    from collector.db import DB
+    db = DB.__new__(DB)
+    db.base, asked = "x", []
+    table = [{"id": i} for i in (3, 4, 9, 12, 20)]
+
+    def send(method, url, params, timeout):
+        asked.append(params["id"])
+        after = int(params["id"].split(".")[1])
+        assert params["order"] == "id" and params["is_stale"] == "is.false"
+        return [r for r in table if r["id"] > after][:params["limit"]]
+    db._send = send
+    assert db.select_by_id("jobs", {"select": "id", "is_stale": "is.false"}, size=2) == table
+    assert asked == ["gt.0", "gt.4", "gt.12"]

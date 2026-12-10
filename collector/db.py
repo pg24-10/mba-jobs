@@ -69,6 +69,20 @@ class DB:
                 return out
             start += 1000
 
+    def select_by_id(self, table, params=None, size=1000):
+        """Read all matching rows of a large table in id order, each page starting after the
+        last id of the one before. Unlike select(), a late page costs no more than the first:
+        nothing is skipped over, so a table of 100,000+ rows cannot run into the time limit.
+        `select` must include id."""
+        out, last = [], 0
+        while True:
+            rows = self._send("GET", f"{self.base}/{table}", timeout=60,
+                              params={**(params or {}), "id": f"gt.{last}", "order": "id", "limit": size})
+            out += rows
+            if len(rows) < size:
+                return out
+            last = rows[-1]["id"]
+
     def insert(self, table, row):
         return self._send("POST", f"{self.base}/{table}", data=json.dumps(row, default=str),
                           headers={"Prefer": "return=representation"}, timeout=60)[0]

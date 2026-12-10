@@ -103,8 +103,7 @@ OLD_COLS = ("id,title,company,location_city,work_mode,source_links,sources,sourc
 def bridge(db, log=print):
     """Copy the first system's live jobs at list companies."""
     matcher = co.Matcher(co.load(db))
-    light = db.select("jobs", {"select": "id,company", "is_stale": "is.false",
-                               "order": "id"})
+    light = db.select_by_id("jobs", {"select": "id,company", "is_stale": "is.false"})
     wanted = {j["id"]: matcher.which(j["company"]) for j in light}
     wanted = {i: c for i, c in wanted.items() if c}
     log(f"  bridge: {len(light)} live jobs in the first system, {len(wanted)} at list companies")
