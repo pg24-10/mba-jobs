@@ -196,3 +196,23 @@ def test_boards_step_can_take_only_or_leave_out_a_kind_of_board(monkeypatch):
     collect.boards(None, log=lambda m: None, skip=["workday"])
     collect.boards(None, log=lambda m: None)
     assert read == ["A", "B", "A", "B"]
+
+
+def test_a_write_up_with_no_duties_but_what_they_look_for_is_kept(tmp_path, monkeypatch):
+    import json
+    from shortlist import check
+    (tmp_path / "out-01.json").write_text(json.dumps([
+        {"id": 1, "role_type": "product", "summary": "s", "looking_for": ["Five years in product."]},
+        {"id": 2, "role_type": "product", "summary": "s"},
+        {"id": 3, "duties": ["Runs pricing."]}]))
+    monkeypatch.setattr(check, "CHECK_DIR", tmp_path)
+    sent = {}
+
+    class Db:
+        def rpc(self, fn, rows):
+            sent[fn] = rows
+            return len(rows)
+    check.import_answers(Db(), log=lambda m: None)
+    assert [r["id"] for r in sent["sl_apply_checks"]] == [1, 2]
+    assert [(r["id"], r["duties"], r["looking_for"]) for r in sent["sl_apply_breakdowns"]] == [
+        (1, [], ["Five years in product."]), (3, ["Runs pricing."], [])]

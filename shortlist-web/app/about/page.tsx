@@ -52,8 +52,9 @@ export default function About() {
         <li>
           <h4>Each role gets a plain write-up</h4>
           <p>The summary and the &ldquo;what the job is&rdquo; points on a role&rsquo;s page are written from the
-            company&rsquo;s own posting, in plain words, so you can judge it in a minute. Where the
-            posting says too little, the page says so and sends you to the original.</p>
+            company&rsquo;s own posting, in plain words, so you can judge it in a minute. A role is
+            listed only once it has its write-up, so a new role can take up to a day to appear, and
+            one whose posting says too little to write from is left out.</p>
         </li>
         <li>
           <h4>Old roles leave</h4>

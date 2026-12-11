@@ -156,9 +156,11 @@ MIN_TEXT = 300      # below this a posting says too little to write a breakdown 
 
 def export_thin(db, parts, size, log=print):
     """Write the shown roles with no breakdown anywhere (not the first system's, not their
-    own) and enough posting text to write one from."""
+    own, not even a partial one) and enough posting text to write one from. The site keeps
+    these back until they have one (migration 020)."""
     roles = db.select("sl_roles", {"select": "id,company,title,brief,old_job_id,summary,posted_at,first_seen_at",
-                                   "shown": "is.true", "is_stale": "is.false", "duties": "eq.{}", "order": "id.desc"})
+                                   "shown": "is.true", "is_stale": "is.false", "duties": "eq.{}",
+                                   "looking_for": "eq.{}", "order": "id.desc"})
     since = (datetime.now(timezone.utc) - timedelta(days=cfg()["max_age_days"])).isoformat()
     roles = [r for r in roles if (r.get("posted_at") or r.get("first_seen_at") or since) >= since]   # past it: hidden anyway
     old, ids = {}, [r["old_job_id"] for r in roles if r["old_job_id"]]
@@ -209,8 +211,9 @@ def import_answers(db, model="claude-haiku", log=print):
                 rows.append({"id": a["id"], "role_type": a["role_type"], "shown": a["role_type"] != "none",
                              "check_reason": str(a.get("reason") or "")[:300], "check_by": model,
                              "summary": summary})
-            if duties and a.get("role_type") != "none":
-                breakdowns.append({"id": a["id"], "duties": duties, "looking_for": _lines(a.get("looking_for")),
+            wanted = _lines(a.get("looking_for"))
+            if (duties or wanted) and a.get("role_type") != "none":   # either half is worth keeping
+                breakdowns.append({"id": a["id"], "duties": duties, "looking_for": wanted,
                                    "key_skills": _lines(a.get("skills"), most=8, width=40), "summary": summary})
             elif not checked:
                 bad += 1
