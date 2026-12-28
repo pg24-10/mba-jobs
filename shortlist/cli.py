@@ -8,6 +8,8 @@
   fill             open the original posting of shown roles with too little text
   daily            what the scheduled run does: boards, linkedin, bridge, fill, stale marking, clean-up
   years            read the years asked for from the text of shown roles that state none
+  years-open       catch-up: open those roles' postings again (--only indeed|boards|linkedin|naukri)
+  years-save       catch-up: save what years-open read (--thin: count only, save nothing)
   cleanup          delete the first system's long-closed jobs and the text of turned-away roles
   check-export     write the roles waiting for Claude to files
   check-import     save Claude's answers
@@ -104,6 +106,8 @@ def main():
                                  else check.export(db, a.parts, a.size, recheck=a.recheck)),
         "check-import": lambda: run(db, "check", lambda: check.import_answers(db)),
         "years": lambda: run(db, "years", lambda: collect.read_missing_years(db)),
+        "years-open": lambda: collect.open_years(db, a.only or "indeed"),
+        "years-save": lambda: run(db, "years", lambda: collect.save_years(db, dry=a.thin)),
         "cleanup": lambda: run(db, "cleanup", lambda: cleanup(db)),
         "report": lambda: report(db),
     }

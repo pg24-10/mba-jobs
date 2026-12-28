@@ -228,3 +228,39 @@ def test_years_asked_reads_the_common_wordings():
     assert years_asked(None) == (None, None)
     assert years_asked("at least 8+ years to 15 years of experience in Life Insurance") == (8, 15)
     assert years_asked("Masters Degree (± 18 years) Experience: Minimum 2 years") == (2, None)
+
+
+def test_years_asked_reads_years_written_as_words():
+    from collector.tagging import years_asked
+    assert years_asked("Minimum five years’ experience in digital client enablement") == (5, None)
+    assert years_asked("three to five years of relevant experience") == (3, 5)
+    assert years_asked("Five (5) years experience required") == (5, None)
+    assert years_asked("a ten-year history of experience in banking") == (None, None)
+    assert years_asked("one of the best years; experience matters") == (None, None)
+
+
+def test_old_system_reads_years_from_the_whole_posting():
+    from collector import pipeline
+    assert pipeline.years_asked is not None                     # the full-text reader, not ranges only
+    long_post = "About the role. " + "We build things. " * 300 + "You have 4+ years of experience in strategy."
+    assert pipeline.years_asked(long_post) == (4, None)
+
+
+def test_catch_up_picks_the_quickest_site_and_stops_once_read():
+    from shortlist.collect import _years_site
+    role = {"source_ids": ["linkedin:1", "indeed:in-abc"]}
+    assert _years_site(role, {}) == "indeed"
+    assert _years_site(role, {"indeed": {"chars": 0}}) == "linkedin"
+    assert _years_site(role, {"indeed": {"chars": 900}}) is None
+
+
+def test_years_asked_board_fields_and_company_history():
+    from collector.tagging import years_asked
+    assert years_asked("Required Experience, minimum: 3 years Required Experience, maximum: 20 years") == (3, 20)
+    assert years_asked("With more than 20 years of experience, Siemens GBS taps into its understanding") == (None, None)
+    assert years_asked("With over 5 years of experience, you will lead the team") == (5, None)
+
+
+def test_years_asked_up_to_is_a_ceiling():
+    from collector.tagging import years_asked
+    assert years_asked("Up to 10 years of experience managing business projects") == (0, 10)

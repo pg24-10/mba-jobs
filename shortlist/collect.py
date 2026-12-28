@@ -6,13 +6,16 @@ Three ways in, all ending in sl_roles:
   linkedin  LinkedIn searched one company at a time
 """
 
+import html
+import json
 import re
 import time
 from datetime import datetime, timedelta, timezone
 
+from collector.settings import DATA
 from collector.sources import ats as ats_source
 from collector.sources import linkedin as li_source
-from collector.tagging import read_years
+from collector.tagging import years_asked
 from collector.text import (city_of, experience_range, fold, is_vague, title_key,
                             trim_requirements, work_mode_of)
 
@@ -27,19 +30,6 @@ def now():
 def _cities():
     from collector.settings import config
     return {l["name"] for l in config("searches")["locations"]}
-
-
-def years_asked(text):
-    """(min, max) years of experience a posting asks for, or (None, None). Reads "2+ years",
-    "minimum 6 years" and "3 to 5 yrs" when experience is mentioned nearby; a bare range
-    such as a board's own "5-10 Yrs" field counts too."""
-    text = _SPLIT_RANGE.sub(r"\1 to \2 years", _SCHOOL_YEARS.sub(" ", text or ""))
-    low, high = read_years(text)
-    return (low, high) if low is not None else experience_range(text)
-
-
-_SCHOOL_YEARS = re.compile(r"[±~]\s*\d{1,2}\s*(?:years?|yrs?)", re.I)   # "Masters Degree (± 18 years)"
-_SPLIT_RANGE = re.compile(r"(\d{1,2})\s*\+?\s*(?:years?|yrs?)\s*(?:-|–|to)\s*(\d{1,2})\s*\+?\s*(?:years?|yrs?)", re.I)
 
 
 def read_missing_years(db, log=print):
@@ -394,3 +384,200 @@ def mark_stale(db, log=print):
     n = db.rpc("sl_mark_stale", days=cfg()["stale_after_days"])
     log(f"  {n} roles not seen lately marked stale")
     return n
+
+
+# ------------------------------------------------------------------ years catch-up
+# Shown roles with no experience figure: open the original posting again, read the years from
+# the whole text, keep the answer in a file (one line a role), then save. Each kind of site is
+# its own worker so they can run side by side; a worker picks up where its file stops, and
+# waits out a dropped connection instead of failing.
+
+YEARS_DIR = DATA / "shortlist" / "years"
+BOARDS = ("greenhouse", "lever", "smartrecruiters", "oracle", "workday", "site")
+WORKERS = {"indeed": ("indeed",), "boards": BOARDS, "linkedin": ("linkedin",), "naukri": ("naukri",)}
+_ORDER = ("indeed",) + BOARDS + ("linkedin", "naukri")          # quickest site first
+
+
+def _years_done():
+    """{role id: {site: line}} from the workers' files."""
+    done = {}
+    for f in sorted(YEARS_DIR.glob("*.jsonl")):
+        for line in f.read_text().splitlines():
+            if line.strip():
+                d = json.loads(line)
+                done.setdefault(d["id"], {})[d["site"]] = d
+    return done
+
+
+def _years_site(role, tried):
+    """The site to open this role on next, or None: settled once any site gave its text."""
+    if any(d["chars"] for d in tried.values()):
+        return None
+    have = {i.partition(":")[0] for i in role["source_ids"]}
+    return next((s for s in _ORDER if s in have and s not in tried), None)
+
+
+def _board_text(client, role, site):
+    sid = next(i for i in role["source_ids"] if i.startswith(site + ":"))
+    token, _, key = sid.partition(":")[2].rpartition(":")
+    links = role.get("links") or []
+    if site == "greenhouse":
+        d = client._get(f"https://boards-api.greenhouse.io/v1/boards/{token}/jobs/{key}") or {}
+        return ats_source._plain(html.unescape(d.get("content") or ""))
+    if site == "lever":
+        d = client._get(f"https://api.lever.co/v0/postings/{token}/{key}") or {}
+        return " ".join([d.get("descriptionPlain") or ""] + [ats_source._plain(l.get("content", ""))
+                                                             for l in d.get("lists") or []])
+    if site == "smartrecruiters":
+        d = client._get(f"https://api.smartrecruiters.com/v1/companies/{token}/postings/{key}") or {}
+        parts = ((d.get("jobAd") or {}).get("sections")) or {}
+        return ats_source._plain(" ".join((parts.get(k) or {}).get("text") or "" for k in
+                                          ("jobDescription", "qualifications", "additionalInformation")))
+    if site == "oracle":
+        host, where = token.split("|", 1)
+        d = client._get(f"https://{host}/hcmRestApi/resources/latest/recruitingCEJobRequisitionDetails"
+                        f'?expand=all&onlyData=true&finder=ById;Id="{key}",siteNumber={where}')
+        d = ((d or {}).get("items") or [{}])[0]
+        return ats_source._plain(" ".join(filter(None, [d.get("ExternalDescriptionStr"),
+                                                        d.get("ExternalResponsibilitiesStr"),
+                                                        d.get("ExternalQualificationsStr")])))
+    if site == "workday":
+        tenant_wd, where = token.split("|", 1)
+        host = f"https://{tenant_wd}.myworkdayjobs.com"
+        for u in links:
+            m = re.match(re.escape(host) + r"/(?:[a-z]{2}-[A-Z]{2}/)?" + re.escape(where) + r"(/job/.+)", u)
+            if m:
+                d = client._get(f"{host}/wday/cxs/{tenant_wd.split('.')[0]}/{where}{m.group(1)}") or {}
+                text = ats_source._plain((d.get("jobPostingInfo") or {}).get("jobDescription"))
+                if text:
+                    return text
+        return ""
+    host = token                                                    # a company's own careers site
+    from collector.sources.careers_site import CareersSite
+    for u in links:
+        if host in u:
+            p = CareersSite(client, host).posting(u) or {}
+            return ats_source._plain(p.get("description") or "")
+    return ""
+
+
+def _indeed_texts(keys):
+    """{key: text} for up to 20 Indeed postings in one request (the search API, by job key)."""
+    import requests
+    from jobspy.indeed.constant import headers
+    q = ("query { jobData(input: {jobKeys: [%s]}) { results { job { key description { html } } } } }"
+         % ",".join(f'"{k}"' for k in keys))
+    r = requests.post("https://apis.indeed.com/graphql", json={"query": q}, timeout=30,
+                      headers=dict(headers) | {"indeed-co": "IN", "indeed-locale": "en-IN"})
+    r.raise_for_status()
+    found = ((r.json().get("data") or {}).get("jobData") or {}).get("results") or []
+    return {x["job"]["key"]: ats_source._plain((x["job"].get("description") or {}).get("html") or "")
+            for x in found if x.get("job")}
+
+
+def _near(text, low):
+    m = (re.search(rf"[^.\n]{{0,70}}\b{low:g}\s*\+?\s*(?:(?:-|–|to)\s*\d+\s*\+?\s*)?(?:years?|yrs?)[^.\n]{{0,70}}",
+                   _WORDS_TO_DIGITS(text), re.I) if low is not None else None)
+    return m.group(0).strip() if m else ""
+
+
+def _WORDS_TO_DIGITS(text):
+    from collector.tagging import _WORD_YEARS, _digits
+    return _WORD_YEARS.sub(_digits, text)
+
+
+def open_years(db, worker, log=print, wait=60):
+    """One worker of the catch-up: open its postings and write what each asks for to its file.
+    Run again any time: postings already in the files are skipped."""
+    import requests
+    sites = WORKERS[worker]
+    YEARS_DIR.mkdir(parents=True, exist_ok=True)
+    roles = db.select("sl_roles", {"select": "id,source_ids,links", "shown": "is.true", "is_stale": "is.false",
+                                   "experience_min": "is.null", "experience_max": "is.null", "order": "id"})
+    done = _years_done()
+    todo = [(r, s) for r in roles for s in [_years_site(r, done.get(r["id"], {}))] if s in sites]
+    log(f"  years {worker}: {len(todo)} postings to open")
+    out = open(YEARS_DIR / f"{worker}.jsonl", "a")
+
+    def keep(role, site, text):
+        low, high = years_asked(text)
+        out.write(json.dumps({"id": role["id"], "site": site, "chars": len(text or ""), "low": low,
+                              "high": high, "near": _near(text or "", low)}) + "\n")
+        out.flush()
+
+    def patient(fn):                 # a dropped connection: wait for it to come back, then go on
+        for _ in range(240):
+            try:
+                return fn()
+            except requests.HTTPError:
+                raise                                    # the site answered "no": not a lost connection
+            except (requests.ConnectionError, requests.Timeout, OSError) as e:
+                log(f"  years {worker}: no connection ({type(e).__name__}); trying again in {wait}s")
+                time.sleep(wait)
+        raise RuntimeError("no connection for four hours")
+
+    if worker == "indeed":
+        for i in range(0, len(todo), 20):
+            part = todo[i:i + 20]
+            keys = {r["id"]: next(s for s in r["source_ids"] if s.startswith("indeed:"))[len("indeed:in-"):]
+                    for r, _ in part}
+            texts = patient(lambda: _indeed_texts(list(keys.values())))
+            for r, s in part:
+                keep(r, s, texts.get(keys[r["id"]], ""))
+            time.sleep(3)
+    else:
+        client = ats_source.ATS(log=log) if worker == "boards" else None
+        li = li_source.LinkedIn(log=log) if worker == "linkedin" else None
+        nk = None
+        for n, (r, s) in enumerate(todo, 1):
+            try:
+                if worker == "boards":
+                    text = patient(lambda: _board_text(client, r, s))
+                elif worker == "linkedin":
+                    text = ""
+                    for sid in [i for i in r["source_ids"] if i.startswith("linkedin:")][:2]:
+                        info = patient(lambda: li.detail(sid.split(":", 1)[1]))
+                        text = (info or {}).get("description") or ""
+                        if text:
+                            break
+                else:
+                    if nk is None:
+                        from collector.sources.jobspy_sources import NaukriPages
+                        nk = NaukriPages(cfg()["fill"]["naukri_delay_seconds"])
+                    key = next(i for i in r["source_ids"] if i.startswith("naukri:")).split(":", 1)[1]
+                    text = ((patient(lambda: nk.details(key.removeprefix("nk-"))) or {}).get("description")) or ""
+            except li_source.Blocked as e:
+                log(f"  years {worker}: stopped by the site ({e}); run it again later")
+                return n - 1
+            except requests.HTTPError as e:
+                log(f"  years {worker}: role {r['id']} refused ({e})")
+                text = ""
+            keep(r, s, text)
+            if n % 25 == 0:
+                log(f"  years {worker}: {n}/{len(todo)}")
+    log(f"  years {worker}: done")
+    return len(todo)
+
+
+def save_years(db, log=print, dry=False):
+    """Save what the workers read. A role that asks for more than the range allows comes off
+    the list. Only roles that still have no figure are touched."""
+    most, done = Rules().max_exp, _years_done()
+    blank = {r["id"] for r in db.select("sl_roles", {"select": "id", "experience_min": "is.null",
+                                                    "experience_max": "is.null", "shown": "is.true"})}
+    got = gone = 0
+    for rid, by in done.items():
+        d = next((x for x in by.values() if x["low"] is not None), None)
+        if not d or rid not in blank:
+            continue
+        new = {"experience_min": d["low"], "experience_max": d["high"]}
+        if d["low"] > most:
+            new.update(shown=False, role_type="none", check_by="rule", check_reason=f"asks for {d['low']:g}+ years")
+            gone += 1
+        if not dry:
+            db.update("sl_roles", {"id": rid}, new)
+        got += 1
+    opened = sum(1 for by in done.values() if any(x["chars"] for x in by.values()))
+    log(f"  years: {len(done)} roles tried, {opened} postings read, {got} state their years, "
+        f"{gone} of them above {most} years taken off" + (" (nothing saved)" if dry else ""))
+    return got, gone

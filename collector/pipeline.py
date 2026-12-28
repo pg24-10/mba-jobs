@@ -17,6 +17,7 @@ from .sources import iimjobs as iimjobs_source
 from .sources import weekday as weekday_source
 from .sources import Blocked, TimeUp, jobspy_sources
 from .sources.linkedin import LinkedIn, to_raw as linkedin_raw
+from .tagging import years_asked
 from .text import (big_board_title_ok, city_of, company_key, excluded_by, experience_range, fold,
                    is_vague, looks_like_agency, title_key, to_lpa, trim_requirements, work_mode_of)
 
@@ -101,7 +102,7 @@ def normalize(raw, isb):
         lo, hi = salary_from_text(raw["salary_text"])
     exp_min, exp_max = raw.get("experience_min"), raw.get("experience_max")
     if exp_min is None and exp_max is None:
-        exp_min, exp_max = experience_range(raw.get("description"))
+        exp_min, exp_max = years_asked(raw.get("description"))     # the whole posting, before it is cut
 
     key = company_key(company)
     show_isb = config("settings").get("show_past_isb_recruiter", True)

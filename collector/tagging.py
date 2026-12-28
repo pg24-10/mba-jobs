@@ -28,6 +28,7 @@ import re
 from datetime import datetime, timezone
 
 from .settings import DATA, config
+from .text import experience_range
 
 DIR = DATA / "state" / "tagging"
 BATCH = DIR / "batch.json"
@@ -251,6 +252,38 @@ def read_years(text):
         if lo <= 30 and (hi is None or hi <= 40):
             found.append((lo, hi))
     return max(found, key=lambda f: f[0]) if found else (None, None)
+
+
+_SCHOOL_YEARS = re.compile(r"[±~]\s*\d{1,2}\s*(?:years?|yrs?)", re.I)   # "Masters Degree (± 18 years)"
+_SPLIT_RANGE = re.compile(r"(\d{1,2})\s*\+?\s*(?:years?|yrs?)\s*(?:-|–|to)\s*(\d{1,2})\s*\+?\s*(?:years?|yrs?)", re.I)
+# a board's own fields: "Required Experience, minimum: 3 years Required Experience, maximum: 20 years"
+_MIN_MAX = re.compile(r"minimum\s*:?\s*(\d{1,2})\s*(?:years?|yrs?)\b[^.\n]{0,40}?maximum\s*:?\s*(\d{1,2})\s*(?:years?|yrs?)", re.I)
+# the company talking about itself: "With more than 20 years of experience, Siemens GBS ..."
+_OWN_YEARS = re.compile(r"\bwith\s+(?:more than|over|nearly|almost)\s+\d{1,3}\s*\+?\s*years?(?:\s+of)?\s+experience,"
+                        r"\s+(?!you\b|the\s+(?:ideal\s+)?candidate)", re.I)
+_UP_TO = re.compile(r"\bup\s*to\s+(\d{1,2})\s*(?=years?|yrs?)", re.I)          # a ceiling, not a minimum
+_WORDS = {w: str(n) for n, w in enumerate(
+    "one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen".split(), 1)}
+_WORD = "|".join(_WORDS)
+# "five years", "five (5) years", "three to five years"
+_WORD_YEARS = re.compile(rf"\b({_WORD})\b(?:\s*\(\d{{1,2}}\))?(\s*(?:-|–|to)\s*)?(?:\b({_WORD})\b)?"
+                         r"(?=\s*(?:\+|plus)?\s*(?:years?|yrs?)\b)", re.I)
+
+
+def _digits(m):
+    return _WORDS[m.group(1).lower()] + (m.group(2) or "") + (_WORDS[m.group(3).lower()] if m.group(3) else "")
+
+
+def years_asked(text):
+    """(min, max) years of experience a posting asks for, or (None, None). Reads "2+ years",
+    "minimum 6 years", "five years" and "3 to 5 yrs" when experience is mentioned nearby; a
+    bare range such as a board's own "5-10 Yrs" field counts too. Give it the whole posting:
+    the years are often in the last lines, past where the saved text is cut."""
+    text = _WORD_YEARS.sub(_digits, _OWN_YEARS.sub(" ", _SCHOOL_YEARS.sub(" ", text or "")))
+    text = _SPLIT_RANGE.sub(r"\1 to \2 years", _MIN_MAX.sub(r"\1 to \2 years of experience", text))
+    text = _UP_TO.sub(r"0 to \1 ", text)
+    low, high = read_years(text)
+    return (low, high) if low is not None else experience_range(text)
 
 
 def code_fields(text):
