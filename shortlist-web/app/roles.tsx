@@ -15,7 +15,7 @@ const mode = (r: Role) => (r.places.length === 1 && r.location_city && r.work_mo
 const LIST = "sl:list", FROM = "sl:from";
 /** The home page showing one company's roles. */
 export const rolesAt = (company: string) => `/?company=${encodeURIComponent(company)}`;
-const SORTS: Record<string, string> = { "": "Mixed", new: "Newest", az: "Company A–Z" };
+const SORTS: Record<string, string> = { "": "Newest", az: "Company A–Z" };
 
 /** The star that keeps a role in this browser's saved list. */
 export function Star({ r, label = false }: { r: Role; label?: boolean | "short" }) {
@@ -57,7 +57,7 @@ export function RoleList({ roles, companies }: { roles: Role[]; companies: Compa
   // The filters live in the address, so they survive "back", a reload and a shared link.
   const sp = useSearchParams();
   const type = sp.get("type") ?? "", city = sp.get("city") ?? "", q = sp.get("q") ?? "", exp = sp.get("exp") ?? "";
-  const sector = sp.get("sector") ?? "", company = sp.get("company") ?? "", sort = sp.get("sort") ?? "";
+  const sector = sp.get("sector") ?? "", company = sp.get("company") ?? "", sort = sp.get("sort") === "az" ? "az" : "";
   // With an experience band chosen, roles that state no experience stay, after the ones that fit. "stated=1" hides them.
   const band = exp in BANDS, strict = band && sp.get("stated") === "1";
   const fresh = sp.get("new") === "1", kept = sp.get("saved") === "1", done = sp.get("applied") === "1";
@@ -86,7 +86,7 @@ export function RoleList({ roles, companies }: { roles: Role[]; companies: Compa
     .sort((a, b) => SECTORS[a].localeCompare(SECTORS[b])), [roles, sectorOf]);
   const text = useMemo(() => new Map(roles.map((r) =>
     [r.id, `${r.title} ${r.company} ${r.summary ?? ""} ${r.places.map(place).join(" ")}`.toLowerCase()])), [roles]);
-  const ordered = useMemo(() => (sort === "new" ? [...roles].sort(byNewest) : sort === "az" ? [...roles].sort(byCompany) : roles), [roles, sort]);
+  const ordered = useMemo(() => [...roles].sort(sort === "az" ? byCompany : byNewest), [roles, sort]);
 
   // Everything but the type, so each tab's number is what you would see on choosing it.
   const wide = useMemo(() => {
@@ -111,20 +111,7 @@ export function RoleList({ roles, companies }: { roles: Role[]; companies: Compa
   const list = useMemo(() => (!band ? ofType : [...ofType.filter((r) => !unstated(r)), ...(strict ? [] : loose)]), [ofType, loose, band, strict]);
   const n = (x: number) => x.toLocaleString("en-IN");
 
-  // The opening: the newest few, no more than two from one company, then everything.
-  const news = useMemo(() => roles.filter(isNew).sort(byNewest), [roles]);
-  const lead = useMemo(() => {
-    const per = new Map<number, number>(), out: Role[] = [];
-    for (const r of news) {
-      const n = per.get(r.company_id) ?? 0;
-      if (n >= 2) continue;
-      per.set(r.company_id, n + 1);
-      if (out.push(r) === 8) break;
-    }
-    return out;
-  }, [news]);
   const filtered = !!(type || city || q || exp || sector || company || fresh || kept || done);
-  const opening = !filtered && !sort && lead.length > 0 && news.length < roles.length;
   const empty = kept && !savedOpen ? "Nothing saved yet. Tap the ☆ on a role to keep it here. Saved roles stay in this browser."
     : done && !appliedOpen ? "Nothing marked as applied yet. Use “Mark as applied” on a role’s page. The marks stay in this browser." : "No roles match.";
 
@@ -160,7 +147,7 @@ export function RoleList({ roles, companies }: { roles: Role[]; companies: Compa
           <button className="clear" onClick={() => set({ type: "", city: "", q: "", exp: "", stated: "", sector: "", company: "", new: "", saved: "", applied: "" })}>Clear filters</button>
         )}
         <label className="sort">Sort
-          <select value={sort in SORTS ? sort : ""} onChange={(e) => set({ sort: e.target.value })}>
+          <select value={sort} onChange={(e) => set({ sort: e.target.value })}>
             {Object.entries(SORTS).map(([k, label]) => <option key={k} value={k}>{label}</option>)}
           </select>
         </label>
@@ -175,13 +162,6 @@ export function RoleList({ roles, companies }: { roles: Role[]; companies: Compa
           {n(stated)} fit your experience. {n(loose.length)} more do not state any{strict ? " and are hidden. " : "; they come after. "}
           <button className="textbtn" onClick={() => set({ stated: strict ? "" : "1" })}>{strict ? "Show them" : "Hide them"}</button>
         </p>
-      )}
-      {opening && (
-        <>
-          <div className="lead"><h2>New this week</h2><button onClick={() => set({ new: "1" })}>See all {news.length.toLocaleString("en-IN")} new</button></div>
-          {lead.map((r) => <RoleRow key={r.id} r={r} sector={sectorOf.get(r.company_id)} />)}
-          <div className="lead all"><h2>All roles</h2></div>
-        </>
       )}
       {list.slice(0, shown).map((r, i) => (
         <Fragment key={r.id}>
