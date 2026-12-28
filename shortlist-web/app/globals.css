@@ -126,6 +126,8 @@ button, select, input { touch-action: manipulation; }
 .lead.all { margin-top: 34px; }
 .lead h2 { margin: 0; font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.12em; color: var(--accent); }
 .lead button { font: inherit; font-size: 13px; background: none; border: 0; padding: 0; color: var(--accent); text-decoration: underline; cursor: pointer; }
+.unsaid { margin: 10px 0 0; font-size: 13px; color: var(--soft); }
+.textbtn { font: inherit; background: none; border: 0; padding: 0; color: var(--accent); text-decoration: underline; cursor: pointer; }
 .foot small { display: block; margin-top: 8px; font-size: 12px; text-transform: none; letter-spacing: 0; }
 .bar { display: none; }
 

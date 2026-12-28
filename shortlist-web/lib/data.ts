@@ -270,6 +270,8 @@ export function years(r: Role) {
 export const BANDS: Record<string, [string, number, number]> = {
   "0-2": ["Under 2 years", 0, 2], "2-4": ["2–4 years", 2, 4], "4-6": ["4–6 years", 4, 6], "6+": ["6+ years", 6, 99],
 };
+/** A role that names no experience at all. It is never dropped by an experience band: it is shown after the ones that fit. */
+export const unstated = (r: Role) => r.experience_min == null && r.experience_max == null;
 export function fits(r: Role, band: string) {
   const b = BANDS[band];
   if (!b) return true;
