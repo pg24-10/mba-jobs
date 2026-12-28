@@ -6,11 +6,13 @@ Three ways in, all ending in sl_roles:
   linkedin  LinkedIn searched one company at a time
 """
 
+import re
 import time
 from datetime import datetime, timedelta, timezone
 
 from collector.sources import ats as ats_source
 from collector.sources import linkedin as li_source
+from collector.tagging import read_years
 from collector.text import (city_of, experience_range, fold, is_vague, title_key,
                             trim_requirements, work_mode_of)
 
@@ -27,6 +29,41 @@ def _cities():
     return {l["name"] for l in config("searches")["locations"]}
 
 
+def years_asked(text):
+    """(min, max) years of experience a posting asks for, or (None, None). Reads "2+ years",
+    "minimum 6 years" and "3 to 5 yrs" when experience is mentioned nearby; a bare range
+    such as a board's own "5-10 Yrs" field counts too."""
+    text = _SPLIT_RANGE.sub(r"\1 to \2 years", _SCHOOL_YEARS.sub(" ", text or ""))
+    low, high = read_years(text)
+    return (low, high) if low is not None else experience_range(text)
+
+
+_SCHOOL_YEARS = re.compile(r"[±~]\s*\d{1,2}\s*(?:years?|yrs?)", re.I)   # "Masters Degree (± 18 years)"
+_SPLIT_RANGE = re.compile(r"(\d{1,2})\s*\+?\s*(?:years?|yrs?)\s*(?:-|–|to)\s*(\d{1,2})\s*\+?\s*(?:years?|yrs?)", re.I)
+
+
+def read_missing_years(db, log=print):
+    """Read the years asked for from the text of shown roles that have none, and take a role
+    that asks for more than the range allows off the list. Safe to run again."""
+    most = Rules().max_exp
+    roles = db.select("sl_roles", {"select": "id,brief", "shown": "is.true", "is_stale": "is.false",
+                                   "experience_min": "is.null", "experience_max": "is.null",
+                                   "brief": "not.is.null", "order": "id"})
+    got = gone = 0
+    for r in roles:
+        low, high = years_asked(r["brief"])
+        if low is None:
+            continue
+        new = {"experience_min": low, "experience_max": high}
+        if low > most:
+            new.update(shown=False, role_type="none", check_by="rule", check_reason=f"asks for {low:g}+ years")
+            gone += 1
+        db.update("sl_roles", {"id": r["id"]}, new)
+        got += 1
+    log(f"  years: {len(roles)} shown roles had none; read {got}, {gone} of them above {most} years taken off")
+    return got, gone
+
+
 def to_row(raw, company):
     """A raw job from any source -> an sl_roles row, or None (a city we do not cover)."""
     title = (raw.get("title") or "").strip()
@@ -40,7 +77,7 @@ def to_row(raw, company):
         city = None
     exp_min, exp_max = raw.get("experience_min"), raw.get("experience_max")
     if exp_min is None and exp_max is None:
-        exp_min, exp_max = experience_range(raw.get("description"))
+        exp_min, exp_max = years_asked(raw.get("description"))
     brief = trim_requirements(raw.get("description")) if raw.get("description") else None
     return {
         "dedupe_key": f"{company['company_key']}|{title_key(title)}|{fold(city or '')}",
@@ -340,7 +377,7 @@ def fill(db, log=print, most=None):
             new["brief"] = brief
             got += 1
         if text and r["experience_min"] is None and r["experience_max"] is None:
-            low, high = experience_range(text)
+            low, high = years_asked(text)
             if low is not None or high is not None:
                 new["experience_min"], new["experience_max"] = low, high
                 years += 1

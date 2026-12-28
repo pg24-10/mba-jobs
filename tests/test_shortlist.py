@@ -216,3 +216,15 @@ def test_a_write_up_with_no_duties_but_what_they_look_for_is_kept(tmp_path, monk
     assert [r["id"] for r in sent["sl_apply_checks"]] == [1, 2]
     assert [(r["id"], r["duties"], r["looking_for"]) for r in sent["sl_apply_breakdowns"]] == [
         (1, [], ["Five years in product."]), (3, ["Runs pricing."], [])]
+
+
+def test_years_asked_reads_the_common_wordings():
+    from shortlist.collect import years_asked
+    assert years_asked("Who You Are 2+ years of full-time experience as a Product Analyst") == (2, None)
+    assert years_asked("Minimum of 6 years of experience in operations") == (6, None)
+    assert years_asked("Experience: 3 to 5 yrs in consulting") == (3, 5)
+    assert years_asked("5-10 Yrs") == (5, 10)                           # a board's own field
+    assert years_asked("We have grown 3x in 4 years") == (None, None)   # not about experience
+    assert years_asked(None) == (None, None)
+    assert years_asked("at least 8+ years to 15 years of experience in Life Insurance") == (8, 15)
+    assert years_asked("Masters Degree (± 18 years) Experience: Minimum 2 years") == (2, None)

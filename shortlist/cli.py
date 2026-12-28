@@ -7,6 +7,7 @@
   linkedin         search LinkedIn company by company
   fill             open the original posting of shown roles with too little text
   daily            what the scheduled run does: boards, linkedin, bridge, fill, stale marking, clean-up
+  years            read the years asked for from the text of shown roles that state none
   cleanup          delete the first system's long-closed jobs and the text of turned-away roles
   check-export     write the roles waiting for Claude to files
   check-import     save Claude's answers
@@ -102,6 +103,7 @@ def main():
                                  check.export_thin(db, a.parts, a.size) if a.thin
                                  else check.export(db, a.parts, a.size, recheck=a.recheck)),
         "check-import": lambda: run(db, "check", lambda: check.import_answers(db)),
+        "years": lambda: run(db, "years", lambda: collect.read_missing_years(db)),
         "cleanup": lambda: run(db, "cleanup", lambda: cleanup(db)),
         "report": lambda: report(db),
     }
