@@ -129,6 +129,35 @@ never_titles:
   - walk-in
   - walk in
   - relationship manager
+  # Added from what Claude turned away most often (each was rejected 97% of the time or more).
+  - sales manager
+  - area sales
+  - field sales
+  - corporate sales
+  - territory
+  - account executive
+  - representative
+  - officer
+  - supervisor
+  - team leader
+  - team member
+  - scientist
+  - engineering manager
+  - software engineering
+  - data engineering
+  - engr
+  - designer
+  - quality assurance
+  - auditor
+  - billing
+  - fund accounting
+  - business loans
+  - operations analyst
+  - admin
+  - administration
+  - facility
+  - hrbp
+  - human resources
 
 # Titles that are turned away even when they also carry a role-type word
 # ("SAP FICO Consultant", "Technical Consultant"). Product roles are exempt.

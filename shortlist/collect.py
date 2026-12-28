@@ -169,22 +169,32 @@ def discover_boards(db, limit=None, log=print):
     return found
 
 
-def boards(db, log=print, only=None, skip=None):
+def boards(db, log=print, only=None, skip=None, minutes=None):
     """`only` and `skip` are lists of board kinds. Workday turns away GitHub's servers, so
-    the scheduled run there skips it and the Mac's nightly task reads only it."""
+    the scheduled run there skips it and the Mac's task reads only it. With `minutes` it
+    stops starting new boards after that long and saves what it has; each run starts at
+    a different board, so the ones one run missed are reached by the next."""
+    deadline = now() + timedelta(minutes=minutes) if minutes else None
     since = now() - timedelta(days=cfg()["board_days"])
     client = ats_source.ATS(log=log)
     list_ = [c for c in co.load(db) if c.get("ats_type") not in (None, "none") and c.get("ats_token")
              and (not only or c["ats_type"] in only) and c["ats_type"] not in (skip or ())]
-    rows = []
+    rows, read = [], 0
+    if deadline:                                 # a different starting point each half day
+        start = int(now().timestamp() // 43200) * 17 % max(len(list_), 1)
+        list_ = list_[start:] + list_[:start]
     for c in list_:
+        if deadline and now() > deadline:
+            log(f"  boards: out of time after {read} of {len(list_)}")
+            break
+        read += 1
         try:
             raws = client.fetch(c["name"], c["ats_type"], c["ats_token"], since)
         except Exception as e:                   # one board failing never stops the rest
             log(f"  board {c['name']}: {e}")
             continue
         rows += [r for r in (to_row(raw, c) for raw in raws) if r]
-    log(f"  boards: {len(list_)} read, {len(rows)} India roles")
+    log(f"  boards: {read} read, {len(rows)} India roles")
     return save(db, rows, None, log)
 
 

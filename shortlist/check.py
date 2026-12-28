@@ -223,4 +223,4 @@ def import_answers(db, model="claude-haiku", log=print):
     for i in range(0, len(breakdowns), 500):
         written += db.rpc("sl_apply_breakdowns", rows=breakdowns[i:i + 500]) or 0
     log(f"{saved} answers saved ({sum(r['shown'] for r in rows)} shown), {written} breakdowns saved, {bad} unusable")
-    return saved
+    return saved + written, sum(r["shown"] for r in rows)

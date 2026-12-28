@@ -1,4 +1,5 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
+import { Analytics } from "@vercel/analytics/next";
 import Link from "next/link";
 import { Dateline } from "./chrome";
 import "./globals.css";
@@ -8,8 +9,10 @@ export const metadata: Metadata = {
   metadataBase: new URL("https://mba-shortlist.vercel.app"),
   title: { default: "Shortlist", template: "%s · Shortlist" },
   description: about,
-  openGraph: { title: "Shortlist", description: about, siteName: "Shortlist", type: "website" },
+  openGraph: { title: "Shortlist", description: about, siteName: "Shortlist", type: "website", url: "/" },
+  twitter: { card: "summary_large_image", title: "Shortlist", description: about },
 };
+export const viewport: Viewport = { width: "device-width", initialScale: 1, viewportFit: "cover" };   // so the phone's bottom bar can clear the home indicator
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
@@ -26,10 +29,11 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           <Dateline />
           <main>{children}</main>
           <footer className="foot">
-            <span><Link href="/about">How it works</Link></span>
+            <span><Link href="/about">How it works</Link><small>Saved, applied and opened marks are kept in this browser only.</small></span>
             <span className="stamp serif">Made by Pranav Gupta</span>
           </footer>
         </div>
+        <Analytics />
       </body>
     </html>
   );

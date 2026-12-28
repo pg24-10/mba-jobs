@@ -2,15 +2,17 @@
 // Everything the site reads comes from Supabase with the public key, which can see
 // only roles that passed the check and only the columns granted in 014_shortlist.sql.
 import { createClient } from "@supabase/supabase-js";
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useSyncExternalStore } from "react";
+import { COLS, COMPANY_COLS, supabaseUrl, tidy } from "./shared";
+export { tidy };
 
-const sb = createClient(process.env.NEXT_PUBLIC_SUPABASE_URL!.replace(/\/rest\/v1\/?$/, "").replace(/\/$/, ""), process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!, {
+const sb = createClient(supabaseUrl(), process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!, {
   auth: { persistSession: false, autoRefreshToken: false },
 });
 
 type Row = {
   id: number; company_id: number; company: string; title: string; location_city: string | null;
-  work_mode: string | null; links: string[]; posted_at: string | null; first_seen_at: string;
+  work_mode: string | null; links: string[]; posted_at: string | null; first_seen_at: string; listed_at: string;
   experience_min: number | null; experience_max: number | null; role_type: string; summary: string | null;
 };
 /** One city a role is offered in, with that city's own posting. */
@@ -37,33 +39,92 @@ export const SECTORS: Record<string, string> = {
   MED: "Media", RE: "Real estate & infrastructure", SOC: "Policy & social impact",
 };
 
-const COLS = "id,company_id,company,title,location_city,work_mode,links,posted_at,first_seen_at,experience_min,experience_max,role_type,summary";
+// The list is read from the site's own cached copy (app/api/list). If that fails, straight from
+// the database; if that fails too, twice more after a pause; and if nothing comes, the copy this
+// browser kept from its last visit. A visitor never sees the database's own error text.
+type Raw = { rows: Row[]; companies: Company[] };
+type Data = { roles: Role[]; companies: Company[]; asOf?: number };   // asOf: shown from the kept copy of that moment
+const KEPT = "sl:list:kept";
+const okShape = (x: unknown): x is Raw => {
+  const r = x as Raw | null;
+  return !!r && Array.isArray(r.rows) && Array.isArray(r.companies) && r.rows.length > 0
+    && typeof r.rows[0]?.id === "number" && typeof r.rows[0]?.title === "string" && Array.isArray(r.rows[0]?.links);
+};
 
-async function all<T>(table: string, cols: string, order: string): Promise<T[]> {
+async function fromSite(): Promise<Raw> {
+  const res = await fetch("/api/list");
+  if (!res.ok) throw new Error(`list route answered ${res.status}`);
+  const got: unknown = await res.json();
+  if (!okShape(got)) throw new Error("list route returned an unexpected shape");
+  return { rows: got.rows, companies: got.companies };
+}
+/** Straight from the database, four pages of 1,000 at a time. */
+async function all<T>(table: string, cols: string): Promise<T[]> {
   const out: T[] = [];
-  for (let from = 0; ; from += 1000) {
-    const { data, error } = await sb.from(table).select(cols).order(order, { ascending: false }).range(from, from + 999);
-    if (error) throw new Error(error.message);
-    out.push(...((data ?? []) as unknown as T[]));
-    if (!data || data.length < 1000) return out;
+  for (let from = 0; ; from += 4000) {
+    const pages = await Promise.all([0, 1, 2, 3].map(async (i) => {
+      const { data, error } = await sb.from(table).select(cols).order("id", { ascending: false }).range(from + i * 1000, from + i * 1000 + 999);
+      if (error) throw new Error(error.message);
+      return (data ?? []) as unknown as T[];
+    }));
+    out.push(...pages.flat());
+    if (pages[3].length < 1000) return out;
   }
 }
+async function fromDb(): Promise<Raw> {
+  const [rows, companies] = await Promise.all([all<Row>("sl_roles", COLS), all<Company>("sl_companies", COMPANY_COLS)]);
+  if (!okShape({ rows, companies })) throw new Error("database returned no roles");
+  return { rows, companies };
+}
+async function fetchList(): Promise<Raw> {
+  for (let tries = 0; ; tries++) {
+    try {
+      try { return await fromSite(); } catch (e) { console.error("Shortlist: cached list failed, reading the database.", e); }
+      return await fromDb();
+    } catch (e) {
+      console.error("Shortlist: could not load the list.", e);
+      if (tries >= 2) throw e;
+      await new Promise((go) => setTimeout(go, 700 * (tries + 1)));
+    }
+  }
+}
+function build({ rows, companies }: Raw): Data {
+  const once = [...new Map(rows.map((r) => [r.id, r])).values()];
+  return { roles: mix(combine(once)), companies };
+}
+function keep(raw: Raw) {   // about 1 MB; if the browser has no room, go without
+  try { localStorage.setItem(KEPT, JSON.stringify({ ...raw, at: Date.now() })); } catch {}
+}
+function kept(): Data | null {
+  try {
+    const old = JSON.parse(localStorage.getItem(KEPT) ?? "null") as (Raw & { at?: number }) | null;
+    return okShape(old) ? { ...build(old), asOf: typeof old.at === "number" ? old.at : 0 } : null;
+  } catch { return null; }
+}
 
-type Data = { roles: Role[]; companies: Company[] };
-let cache: Promise<Data> | null = null;
-let ready: Data | null = null;          // kept so a page you come back to draws at once, at full height
+type State = { data: Data | null; failed: boolean };
+const EMPTY: State = { data: null, failed: false };
+let state = EMPTY, busy = false;         // kept so a page you come back to draws at once, at full height
+const subs = new Set<() => void>();
+const put = (s: State) => { state = s; subs.forEach((fn) => fn()); };
+const sub = (fn: () => void) => { subs.add(fn); return () => { subs.delete(fn); }; };
+/** Loads the list once. Called again it retries, but only if the last try failed or fell back to the kept copy. */
 function load() {
-  cache ??= Promise.all([all<Row>("sl_roles", COLS, "id"), all<Company>("sl_companies", "id,name,company_key,sector", "id")])
-    .then(([rows, companies]) => (ready = { roles: mix(combine(rows)), companies }));
-  cache.catch(() => { cache = null; });
-  return cache;
+  if (busy || (state.data && state.data.asOf == null)) return;
+  busy = true;
+  if (!state.data && state.failed) put(EMPTY);
+  fetchList().then(
+    (raw) => { put({ data: build(raw), failed: false }); keep(raw); },
+    () => { if (!state.data) { const old = kept(); put(old ? { data: old, failed: false } : { data: null, failed: true }); } },
+  ).catch((e) => { console.error("Shortlist: could not draw the list.", e); if (!state.data) put({ data: null, failed: true }); })
+    .finally(() => { busy = false; });
 }
 
 /** The same role posted once per city becomes one listing with every city on it. */
 function combine(rows: Row[]): Role[] {
   const groups = new Map<string, Row[]>();
   for (const r of rows) {
-    const key = `${r.company_id}|${r.title.toLowerCase().replace(/\s+/g, " ").trim()}`;
+    const key = `${r.company_id}|${tidy(r.title, [r.location_city]).toLowerCase()}`;
     groups.set(key, [...(groups.get(key) ?? []), r]);
   }
   return [...groups.values()].map((g) => {
@@ -72,6 +133,8 @@ function combine(rows: Row[]): Role[] {
     const stated = g.find((r) => r.experience_min != null || r.experience_max != null) ?? lead;
     return {
       ...lead,
+      title: tidy(lead.title, g.map((r) => r.location_city)),
+      listed_at: g.map(listed).sort()[0],          // new only if the role is new in every city
       experience_min: stated.experience_min, experience_max: stated.experience_max,
       posted_at: g.map(when).sort().at(-1)!,
       places: g.map((r) => ({ id: r.id, city: r.location_city, work_mode: r.work_mode, links: r.links })),
@@ -83,13 +146,20 @@ export const place = (r: { location_city?: string | null; city?: string | null; 
   r.location_city ?? r.city ?? (r.work_mode === "remote" ? "Remote" : "India");
 
 /** Companies take turns, A to Z, so one large employer never fills the page: every company's
- *  first role (by title), then every company's second, and so on. */
+ *  first role (by title), then every company's second, and so on. The company that goes first
+ *  moves on each day, so the top of the list is not the same every visit. */
 function mix(roles: Role[]) {
-  const sorted = [...roles].sort((a, b) => a.company.localeCompare(b.company) || a.title.localeCompare(b.title) || a.id - b.id);
+  const sorted = [...roles].sort(byCompany);
+  const order = [...new Set(sorted.map((r) => r.company_id))];
+  const now = new Date(), day = Math.floor((now.getTime() - new Date(now.getFullYear(), 0, 0).getTime()) / 86400000);
+  const start = order.length ? (day * 53) % order.length : 0;
+  const rank = new Map(order.map((id, i) => [id, (i - start + order.length) % order.length]));
   const turn = new Map<number, number>(), seen = new Map<number, number>();
   for (const r of sorted) { const n = seen.get(r.company_id) ?? 0; turn.set(r.id, n); seen.set(r.company_id, n + 1); }
-  return sorted.sort((a, b) => turn.get(a.id)! - turn.get(b.id)! || a.company.localeCompare(b.company));
+  return sorted.sort((a, b) => turn.get(a.id)! - turn.get(b.id)! || rank.get(a.company_id)! - rank.get(b.company_id)!);
 }
+export const byCompany = (a: Role, b: Role) => a.company.localeCompare(b.company) || a.title.localeCompare(b.title) || a.id - b.id;
+export const byNewest = (a: Role, b: Role) => listed(b).localeCompare(listed(a)) || byCompany(a, b);
 
 export type Detail = {
   duties: string[]; looking_for: string[]; key_skills: string[];
@@ -118,45 +188,61 @@ export function siteOf(link: string) {
 /** When a role appeared: the posting date when the source gave one, else the day we found it. */
 export const when = (r: Row) => r.posted_at ?? r.first_seen_at;
 
-/** New means it appeared in the last three days. */
-export const isNew = (r: Row) => Date.now() - new Date(when(r)).getTime() < 3 * 86400000;
+/** When a role first appeared on Shortlist. */
+export const listed = (r: Row) => r.listed_at ?? r.first_seen_at;
 
-// Saved roles are kept in this browser only: a list of role ids, no account.
-const SAVED = "sl:saved";
+/** New means new to Shortlist: listed in the last seven days, whatever the posting's own date. */
+export const isNew = (r: Row) => Date.now() - new Date(listed(r)).getTime() < 7 * 86400000;
+
+// Saved, applied and opened roles are kept in this browser only: lists of role ids, no account.
+// Where the browser gives no storage (private mode), the marks last until the tab is closed.
 const none = new Set<number>();
-let savedRaw: string | null = null, savedSet = none;
 const watchers = new Set<() => void>();
-function readSaved() {
-  let raw: string | null = null;
-  try { raw = localStorage.getItem(SAVED); } catch {}
-  if (raw !== savedRaw) {
-    savedRaw = raw;
-    try { savedSet = new Set((JSON.parse(raw ?? "[]") as unknown[]).filter((x): x is number => typeof x === "number")); } catch { savedSet = none; }
-  }
-  return savedSet;
-}
 function watch(fn: () => void) {
   watchers.add(fn); window.addEventListener("storage", fn);
   return () => { watchers.delete(fn); window.removeEventListener("storage", fn); };
 }
-/** The saved ids, and a way to save or drop a role. A role counts as saved in any of its cities. */
-export function useSaved() {
-  const ids = useSyncExternalStore(watch, readSaved, () => none);
+function marks(key: string) {
+  let raw: string | null = null, set = none, mem: Set<number> | null = null;
+  const read = () => {
+    if (mem) return mem;
+    let now: string | null = null;
+    try { now = localStorage.getItem(key); } catch {}
+    if (now !== raw) {
+      raw = now;
+      try { set = new Set((JSON.parse(raw ?? "[]") as unknown[]).filter((x): x is number => typeof x === "number")); } catch { set = none; }
+    }
+    return set;
+  };
+  const write = (next: Set<number>) => {
+    try { localStorage.setItem(key, JSON.stringify([...next].slice(-3000))); mem = null; } catch { mem = next; }
+    watchers.forEach((fn) => fn());
+  };
+  return { read, write };
+}
+const SAVED = marks("sl:saved"), APPLIED = marks("sl:applied"), SEEN = marks("sl:seen");
+/** The marked ids, and a way to mark or unmark a role. A role counts as marked in any of its cities. */
+function useMarks(m: ReturnType<typeof marks>) {
+  const ids = useSyncExternalStore(watch, m.read, () => none);
   const has = (r: Role) => r.places.some((p) => ids.has(p.id));
   const toggle = (r: Role) => {
-    const next = new Set(readSaved());
+    const next = new Set(m.read());
     if (has(r)) for (const p of r.places) next.delete(p.id); else next.add(r.id);
-    try { localStorage.setItem(SAVED, JSON.stringify([...next])); } catch {}
-    watchers.forEach((fn) => fn());
+    m.write(next);
   };
   return { ids, has, toggle };
 }
+/** Remembers that this role's page was opened here. */
+export const markSeen = (r: Role) => { if (!r.places.some((p) => SEEN.read().has(p.id))) SEEN.write(new Set([...SEEN.read(), r.id])); };
+export const useSaved = () => useMarks(SAVED);
+export const useApplied = () => useMarks(APPLIED);
+/** Roles whose page has been opened in this browser. */
+export const useSeen = () => useMarks(SEEN);
 
 export function useData() {
-  const [state, set] = useState<Data | null>(ready);
-  const [error, setError] = useState<string | null>(null);
-  useEffect(() => { load().then(set, (e) => setError(String(e.message ?? e))); }, []);
-  return { ...state, error, loading: !state && !error };
+  const s = useSyncExternalStore(sub, () => state, () => EMPTY);
+  useEffect(load, []);
+  return { roles: s.data?.roles, companies: s.data?.companies, asOf: s.data?.asOf, failed: s.failed, loading: !s.data && !s.failed, retry: load };
 }
 
 export async function vote(role: number, how: "good" | "not_for_us") {

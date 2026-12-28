@@ -11,7 +11,7 @@ export const sb = createClient(SB_URL, SB_KEY, {
 export const COLS =
   "id,title,company,location_city,work_mode,source_links,posted_at,first_seen_at," +
   "experience_min,experience_max,salary_min_lpa,salary_max_lpa,applicants," +
-  "past_isb_recruiter,function,seniority,mba_requirement,fit_score,summary," +
+  "function,seniority,mba_requirement,fit_score,summary," +
   "duties,looking_for,key_skills,employment_type,is_stale,background_wanted,industry";
 
 export type Job = {
@@ -28,7 +28,6 @@ export type Job = {
   salary_min_lpa: number | null;
   salary_max_lpa: number | null;
   applicants: number | null;
-  past_isb_recruiter: boolean;
   function: string | null;
   seniority: string | null;
   mba_requirement: string | null;
@@ -163,7 +162,6 @@ export type F = {
   q: string;
   fit: number; // 1 = show all
   fn: string;
-  isb: boolean;
   sal: boolean;
   remote: boolean;
   days: number; // 0 = any
@@ -205,7 +203,6 @@ export function readF(p: URLSearchParams): F {
     q: p.get("q") ?? "",
     fit: [1, 3, 4, 5].includes(fit) ? fit : 3,
     fn: p.get("fn") ?? "",
-    isb: p.get("isb") === "1",
     sal: p.get("sal") === "1",
     remote: p.get("remote") === "1",
     days: Number(p.get("days") ?? 0) || 0,
@@ -235,7 +232,6 @@ export function writeF(f: F): string {
   if (f.q.trim()) p.set("q", f.q.trim());
   if (f.fit !== 3) p.set("fit", String(f.fit));
   if (f.fn) p.set("fn", f.fn);
-  if (f.isb) p.set("isb", "1");
   if (f.sal) p.set("sal", "1");
   if (f.remote) p.set("remote", "1");
   if (f.days) p.set("days", String(f.days));
@@ -266,7 +262,6 @@ export function activeChips(f: F): [keyof F | string, string][] {
   if (f.q.trim()) a.push(["q", `"${f.q.trim()}"`]);
   if (f.fn) a.push(["fn", fnInfo(f.fn)[1]]);
   if (f.fit !== 3) a.push(["fit", f.fit === 1 ? "All fit scores" : f.fit === 5 ? "Fit 5" : `Fit ${f.fit}+`]);
-  if (f.isb) a.push(["isb", "Past ISB recruiters"]);
   if (f.sal) a.push(["sal", "Salary shown"]);
   if (f.remote) a.push(["remote", "Remote"]);
   if (f.days) a.push(["days", f.days === 1 ? "Posted in 24h" : `Posted in ${f.days} days`]);
@@ -321,7 +316,6 @@ export function applyFilters(q: any, f: F, opts: { hidden: number[]; skipFn?: bo
   q = q.or(`salary_max_lpa.is.null,salary_max_lpa.gte.${PAY_FLOOR}`);
   if (f.fit > 1) q = q.gte("fit_score", f.fit);
   if (f.fn && !opts.skipFn) q = q.eq("function", f.fn);
-  if (f.isb) q = q.eq("past_isb_recruiter", true);
   if (f.sal) q = q.eq("salary_shown", true);
   if (f.remote) q = q.eq("work_mode", "remote");
   if (f.days) q = q.gte("posted_at", new Date(Date.now() - f.days * 864e5).toISOString());

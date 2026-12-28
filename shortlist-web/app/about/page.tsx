@@ -69,6 +69,7 @@ export default function About() {
           <li>We do not take applications. Every role links to the original posting, and that is where you apply.</li>
           <li>The write-ups are made by a machine reading the posting. Read the original before you apply.</li>
           <li>The sorting is not perfect. If a role does not belong, the &ldquo;Not a fit for this list?&rdquo; link on its page tells us.</li>
+          <li>There are no accounts. The roles you save, mark as applied or open are remembered in this browser only.</li>
           <li>Nobody pays to be listed, and nothing here is an advertisement.</li>
         </ul>
       </div>

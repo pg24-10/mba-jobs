@@ -404,7 +404,7 @@ export default function Browse() {
     setF((o) => ({ ...o, ...patch }));
     setJobId(null);
   };
-  const toggle = (k: "isb" | "sal" | "remote" | "noagency" | "norepost" | "own") => change({ [k]: !f[k] });
+  const toggle = (k: "sal" | "remote" | "noagency" | "norepost" | "own") => change({ [k]: !f[k] });
   const toggleIn = (k: "city" | "sen" | "mba" | "src" | "bg" | "ind" | "ct" | "stage", v: string) =>
     change({ [k]: f[k].includes(v) ? f[k].filter((x) => x !== v) : [...f[k], v] });
   const clearAll = () => {
@@ -542,7 +542,7 @@ export default function Browse() {
   /* ---------- drawing ---------- */
   const chips = L.activeChips(f);
   // Count only filters that live inside the panel, not the pills already on screen.
-  const moreCount = chips.filter(([k]) => !["q", "fn", "fit", "isb", "sal", "remote"].includes(String(k)) && !(k === "days" && f.days === 7)).length;
+  const moreCount = chips.filter(([k]) => !["q", "fn", "fit", "sal", "remote"].includes(String(k)) && !(k === "days" && f.days === 7)).length;
   const isJobs = f.view === "jobs";
   const isNew = (j: Job) => !!since && j.first_seen_at > since;
 
@@ -596,7 +596,6 @@ export default function Browse() {
       </div>
       {(
         [
-          ["isb", "Past ISB recruiters"],
           ["sal", "Salary shown"],
           ["remote", "Remote"],
         ] as const
@@ -708,7 +707,6 @@ export default function Browse() {
                 <div>
                   <div className="c">
                     <span className="cn">{j.company}</span>
-                    {j.past_isb_recruiter && <span className="isb">Past ISB recruiter</span>}
                     {isNew(j) && <span className="tag">New</span>}
                     {marks.applied.includes(j.id) && <span className="tag q">Applied</span>}
                     {!wide && saved && <span className="tag q">Saved</span>}
@@ -941,7 +939,6 @@ function Detail({
               ) : (
                 <span className="cn">{j.company}</span>
               )}
-              {j.past_isb_recruiter && <span className="isb">Past ISB recruiter</span>}
             </div>
             <h2>{j.title}</h2>
           </div>
@@ -1034,7 +1031,7 @@ function Sheet({
 }: {
   f: F;
   change: (p: Partial<F>) => void;
-  toggle: (k: "isb" | "sal" | "remote" | "noagency" | "norepost" | "own") => void;
+  toggle: (k: "sal" | "remote" | "noagency" | "norepost" | "own") => void;
   toggleIn: (k: "city" | "sen" | "mba" | "src" | "bg" | "ind" | "ct" | "stage", v: string) => void;
   total: number | null;
   close: () => void;
@@ -1056,7 +1053,7 @@ function Sheet({
       ))}
     </div>
   );
-  const flag = (k: "isb" | "sal" | "remote" | "noagency" | "norepost" | "own", l: string) => (
+  const flag = (k: "sal" | "remote" | "noagency" | "norepost" | "own", l: string) => (
     <button className={"opt" + (f[k] ? " on" : "")} onClick={() => toggle(k)} aria-pressed={f[k]}>{f[k] ? "✓ " : ""}{l}</button>
   );
   return (
@@ -1139,10 +1136,6 @@ function Sheet({
               {flag("noagency", "Recruitment agencies")}
               {flag("norepost", "Reposted jobs")}
             </div>
-          </div>
-          <div className="grp">
-            <h3>Recruiters</h3>
-            <div className="opts">{flag("isb", "Past ISB recruiters only")}</div>
           </div>
           {hiddenCount > 0 && (
             <p className="unhide">

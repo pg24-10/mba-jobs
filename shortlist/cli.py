@@ -6,7 +6,8 @@
   boards           read the companies' own careers boards (--only workday on the Mac)
   linkedin         search LinkedIn company by company
   fill             open the original posting of shown roles with too little text
-  daily            what the scheduled run does: boards, linkedin, bridge, fill, stale marking
+  daily            what the scheduled run does: boards, linkedin, bridge, fill, stale marking, clean-up
+  cleanup          delete the first system's long-closed jobs and the text of turned-away roles
   check-export     write the roles waiting for Claude to files
   check-import     save Claude's answers
   report           counts
@@ -41,6 +42,20 @@ def run(db, step, fn):
                                                   "found": found, "new_roles": new, "note": note})
 
 
+def cleanup(db, rounds=40):
+    """Small batches, so no single call runs long. Whatever is left waits for the next night."""
+    jobs = briefs = 0
+    for _ in range(rounds):
+        out = db.rpc("sl_cleanup", days=14, batch=2000) or [{}]
+        row = out[0] if isinstance(out, list) else out
+        gone, cleared = row.get("jobs_gone") or 0, row.get("briefs_cleared") or 0
+        jobs, briefs = jobs + gone, briefs + cleared
+        if not gone and not cleared:
+            break
+    print(f"  clean-up: {jobs} closed jobs deleted, {briefs} turned-away texts emptied")
+    return jobs, briefs
+
+
 def load_companies(db):
     rows = co.read_list()
     for i in range(0, len(rows), 200):
@@ -64,7 +79,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("command")
     p.add_argument("--most", type=int, help="linkedin / find-boards: how many companies; fill: how many roles")
-    p.add_argument("--minutes", type=float, help="linkedin: stop after this long")
+    p.add_argument("--minutes", type=float, help="linkedin / boards: stop after this long")
     p.add_argument("--parts", type=int, default=20, help="check-export: how many files")
     p.add_argument("--size", type=int, default=100, help="check-export: roles per file")
     p.add_argument("--thin", action="store_true", help="check-export: shown roles with no breakdown instead")
@@ -79,13 +94,15 @@ def main():
         "load-companies": lambda: load_companies(db),
         "find-boards": lambda: collect.discover_boards(db, a.most),
         "bridge": lambda: run(db, "bridge", lambda: collect.bridge(db)),
-        "boards": lambda: run(db, "boards", lambda: collect.boards(db, only=kinds(a.only), skip=kinds(a.skip))),
+        "boards": lambda: run(db, "boards", lambda: collect.boards(db, only=kinds(a.only), skip=kinds(a.skip),
+                                                             minutes=a.minutes if a.command == "boards" else None)),
         "linkedin": lambda: run(db, "linkedin", lambda: collect.linkedin(db, most=a.most, minutes=a.minutes)),
         "fill": lambda: run(db, "fill", lambda: collect.fill(db, most=a.most)),
         "check-export": lambda: (check.export_unread(db, a.parts, a.size) if a.unread else
                                  check.export_thin(db, a.parts, a.size) if a.thin
                                  else check.export(db, a.parts, a.size, recheck=a.recheck)),
-        "check-import": lambda: check.import_answers(db),
+        "check-import": lambda: run(db, "check", lambda: check.import_answers(db)),
+        "cleanup": lambda: run(db, "cleanup", lambda: cleanup(db)),
         "report": lambda: report(db),
     }
     if a.command == "daily":
@@ -95,6 +112,10 @@ def main():
             except Exception as e:                 # one step failing never stops the others
                 print(f"{step} failed: {e}")
         collect.mark_stale(db)
+        try:
+            steps["cleanup"]()
+        except Exception as e:
+            print(f"cleanup failed: {e}")
         report(db)
     elif a.command in steps:
         steps[a.command]()

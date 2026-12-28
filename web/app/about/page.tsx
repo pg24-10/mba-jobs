@@ -64,7 +64,6 @@ export default function About() {
               <li><b>3</b> A good option; an MBA helps.</li>
               <li><b>1–2</b> Possible, but an MBA isn&apos;t what they&apos;re after.</li>
             </ul>
-            <p>&quot;Past ISB recruiter&quot; marks companies that have hired from ISB before.</p>
           </div>
         </section>
 
