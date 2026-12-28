@@ -228,11 +228,20 @@ stale_after_days: 7
 # sl_open); the number here keeps the checker and the fill step from working on roles past it.
 max_age_days: 31
 
-# Shown roles whose stored posting text is shorter than `thin_text` characters get their
-# original posting opened (LinkedIn, Naukri, IIMjobs) to fetch the full text and the experience asked for.
+# Characters of each posting the Shortlist keeps and hands to Claude: the first system's cut
+# (a piece about the role, then the requirements), longer. The first system itself stays at
+# 2,500 (config/settings.yaml): it holds text for every job it finds, and the database has
+# no room for more. A role's posting is opened again here to get the longer text.
+posting_chars: 6000
+posting_role_chars: 2000    # of those, at most this many from the "about the role" part
+
+# Shown roles get their original posting opened once (Indeed, company boards, LinkedIn, Naukri,
+# IIMjobs) for the longer text and the experience asked for: first the ones whose stored text
+# is shorter than `thin_text` characters, then the newest.
 fill:
   per_run: 150
   thin_text: 300
+  rewrite_gain: 300           # text this much longer than the write-up was made from: write it up again
   naukri_delay_seconds: 4
 
 # Company boards: read every current India job, however old, up to this many days.

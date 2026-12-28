@@ -209,9 +209,9 @@ def test_a_write_up_with_no_duties_but_what_they_look_for_is_kept(tmp_path, monk
     sent = {}
 
     class Db:
-        def rpc(self, fn, rows):
-            sent[fn] = rows
-            return len(rows)
+        def rpc(self, fn, rows=None, ids=None):
+            sent[fn] = rows if rows is not None else ids
+            return len(sent[fn])
     check.import_answers(Db(), log=lambda m: None)
     assert [r["id"] for r in sent["sl_apply_checks"]] == [1, 2]
     assert [(r["id"], r["duties"], r["looking_for"]) for r in sent["sl_apply_breakdowns"]] == [
@@ -264,3 +264,72 @@ def test_years_asked_board_fields_and_company_history():
 def test_years_asked_up_to_is_a_ceiling():
     from collector.tagging import years_asked
     assert years_asked("Up to 10 years of experience managing business projects") == (0, 10)
+
+
+def test_one_cut_for_what_the_shortlist_keeps_of_a_posting():
+    from shortlist.collect import cut
+    from shortlist.check import cfg
+    long_post = "About the role. " + "We build things. " * 600 + "Requirements: 4+ years in strategy. " * 100
+    kept = cut(long_post)
+    assert 2500 < len(kept) <= cfg()["posting_chars"] == 6000
+    assert cut(None) == "" and cut("Short posting.") == "Short posting."
+
+
+def test_reopened_posting_marks_a_new_write_up_only_when_it_says_more():
+    from shortlist.collect import keep_text
+
+    class DB:
+        def __init__(self): self.saved = {}
+        def update(self, table, match, values): self.saved[match["id"]] = values
+
+    def role(i, brief, low=None):
+        return {"id": i, "brief": brief, "experience_min": low, "experience_max": None, "employment_type": None}
+
+    db = DB()
+    assert keep_text(db, role(1, "x" * 2400), "y" * 5000, (3, 5)) == (True, True, False)
+    assert db.saved[1]["rewrite"] is True and db.saved[1]["experience_min"] == 3 and db.saved[1]["filled_at"]
+    assert keep_text(db, role(2, "x" * 2400), "y" * 2500, (None, None)) == (True, False, False)
+    assert "rewrite" not in db.saved[2] and len(db.saved[2]["brief"]) == 2500       # barely longer
+    assert keep_text(db, role(3, "x" * 2400, low=2), "y" * 900, (4, None)) == (False, False, False)
+    assert set(db.saved[3]) == {"filled_at"}                    # shorter text, years already known
+    made = "A short line.\nDoes: runs pricing\nWants: five years"   # the first system's write-up
+    assert keep_text(db, role(4, made), "y" * 1500, (None, None))[0] is True
+    assert db.saved[4]["brief"] == "y" * 1500 and "rewrite" not in db.saved[4]      # was made from 2,500
+    assert keep_text(db, role(5, made), "y" * 4000, (None, None))[0] and db.saved[5]["rewrite"] is True
+    assert keep_text(db, role(6, "x" * 400), "y" * 4000, (12, None)) == (True, True, True)
+    assert db.saved[6]["shown"] is False and "rewrite" not in db.saved[6]           # above the range
+
+
+def test_export_files_hold_no_more_text_than_one_helper_reads(tmp_path, monkeypatch):
+    import json
+    from shortlist import check
+    monkeypatch.setattr(check, "CHECK_DIR", tmp_path)
+    rows = [{"id": i, "about": "x" * 6000} for i in range(100)]
+    said = []
+    files = check._write(rows, 100, 2, said.append, "to write up")
+    assert len(files) == 2 and said[0].startswith("34 more wait")   # 33 long postings a file; the rest wait
+    assert all(sum(len(r["about"]) for r in json.loads(f.read_text())) <= check.FILE_CHARS for f in files)
+    files = check._write([{"id": i, "about": "x" * 500} for i in range(250)], 100, 20, lambda m: None, "w")
+    assert [len(json.loads(f.read_text())) for f in files] == [100, 100, 50]
+
+
+def test_a_role_sent_only_for_a_new_write_up_is_not_judged_again(tmp_path, monkeypatch):
+    import json
+    from shortlist import check
+    (tmp_path / "part-01.json").write_text(json.dumps([{"id": 1, "rewrite": True}, {"id": 2, "rewrite": True},
+                                                       {"id": 3}]))
+    (tmp_path / "out-01.json").write_text(json.dumps([
+        {"id": 1, "role_type": "finance", "summary": "s", "duties": ["Runs pricing."]},
+        {"id": 2, "role_type": "none", "reason": "too senior", "duties": ["Leads."]},
+        {"id": 3, "role_type": "product", "summary": "s", "duties": ["Ships."]}]))
+    monkeypatch.setattr(check, "CHECK_DIR", tmp_path)
+    sent = {}
+
+    class Db:
+        def rpc(self, fn, rows=None, ids=None):
+            sent[fn] = rows if rows is not None else ids
+            return len(sent[fn])
+    check.import_answers(Db(), log=lambda m: None)
+    assert [r["id"] for r in sent["sl_apply_checks"]] == [3]
+    assert [r["id"] for r in sent["sl_apply_breakdowns"]] == [1, 3]
+    assert sent["sl_rewritten"] == [1, 2, 3]

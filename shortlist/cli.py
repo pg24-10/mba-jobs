@@ -5,13 +5,16 @@
   bridge           copy the first system's live jobs at list companies
   boards           read the companies' own careers boards (--only workday on the Mac)
   linkedin         search LinkedIn company by company
-  fill             open the original posting of shown roles with too little text
+  fill             open the original posting of each shown role once: longer text, years asked for
   daily            what the scheduled run does: boards, linkedin, bridge, fill, stale marking, clean-up
   years            read the years asked for from the text of shown roles that state none
   years-open       catch-up: open those roles' postings again (--only indeed|boards|linkedin|naukri)
   years-save       catch-up: save what years-open read (--thin: count only, save nothing)
+  text-open        catch-up: open every shown role's posting for the longer text (--only as above)
+  text-save        catch-up: save what text-open read
   cleanup          delete the first system's long-closed jobs and the text of turned-away roles
-  check-export     write the roles waiting for Claude to files
+  check-export     write the roles waiting for Claude to files (--thin: roles to write up, new
+                   ones first, then those whose posting text grew)
   check-import     save Claude's answers
   report           counts
 """
@@ -107,6 +110,8 @@ def main():
         "check-import": lambda: run(db, "check", lambda: check.import_answers(db)),
         "years": lambda: run(db, "years", lambda: collect.read_missing_years(db)),
         "years-open": lambda: collect.open_years(db, a.only or "indeed"),
+        "text-open": lambda: collect.open_years(db, a.only or "indeed", full=True),
+        "text-save": lambda: run(db, "fill", lambda: collect.save_text(db)),
         "years-save": lambda: run(db, "years", lambda: collect.save_years(db, dry=a.thin)),
         "cleanup": lambda: run(db, "cleanup", lambda: cleanup(db)),
         "report": lambda: report(db),

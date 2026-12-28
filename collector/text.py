@@ -180,13 +180,13 @@ _ROLE_HEADINGS = [
 _role = phrase_pattern(_ROLE_HEADINGS)
 
 
-def trim_requirements(description, limit=None):
+def trim_requirements(description, limit=None, role_limit=None):
     """The part of a description Claude needs: a short "about the role" piece,
     then the requirements, up to `limit` characters in all. Company intros are
     skipped when a heading shows where the role starts."""
     s = config("settings")
     limit = limit or s["description_chars"]
-    role_limit = min(s.get("role_chars", 1000), limit)
+    role_limit = min(role_limit or s.get("role_chars", 1000), limit)
     text = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", description or "")).strip()
     if not text:
         return None

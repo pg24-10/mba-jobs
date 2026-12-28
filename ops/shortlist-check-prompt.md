@@ -18,10 +18,13 @@ Part A, roles waiting for a judgement:
 3. When all are done: `.venv/bin/python -m shortlist.cli check-import`
    (leaves a line in `sl_runs` with step `check`)
 
-Part B, roles with no write-up:
+Part B, roles to write up:
 
 4. `.venv/bin/python -m shortlist.cli check-export --thin --parts 20 --size 100`
-   clears the folder and writes the roles that have no breakdown.
+   clears the folder and writes the roles that have no breakdown, then the roles whose
+   posting was opened again and says more than their write-up was made from. A file holds
+   fewer than 100 roles when the postings are long; what does not fit in 20 files waits for
+   the next run.
 5. Helpers as in step 2, then `.venv/bin/python -m shortlist.cli check-import`
 6. `.venv/bin/python -m shortlist.cli report`
 

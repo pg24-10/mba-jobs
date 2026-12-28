@@ -89,15 +89,32 @@ class Rules:
 
 # ------------------------------------------------------------------ Claude's turn
 
-def _write(todo, size, log, what):
+FILE_CHARS = 200_000     # posting text in one file: about what one helper reads comfortably
+
+
+def _write(todo, size, parts, log, what):
+    """Write the roles to at most `parts` files, each holding up to `size` roles and no more
+    posting text than one helper can read; what does not fit waits for the next round."""
     CHECK_DIR.mkdir(parents=True, exist_ok=True)
     for old in CHECK_DIR.glob("*.json"):
         old.unlink()
-    files = []
-    for n in range(0, len(todo), size):
-        path = CHECK_DIR / f"part-{n // size + 1:02d}.json"
-        path.write_text(json.dumps(todo[n:n + size], ensure_ascii=False, indent=1))
+    groups, chars = [[]], 0
+    for row in todo:
+        n = len(row.get("about") or "")
+        if groups[-1] and (len(groups[-1]) >= size or chars + n > FILE_CHARS):
+            groups.append([])
+            chars = 0
+        groups[-1].append(row)
+        chars += n
+    groups = [g for g in groups if g][:parts]
+    left = len(todo) - sum(map(len, groups))
+    todo, files = [r for g in groups for r in g], []
+    for n, group in enumerate(groups, 1):
+        path = CHECK_DIR / f"part-{n:02d}.json"
+        path.write_text(json.dumps(group, ensure_ascii=False, indent=1))
         files.append(path)
+    if left:
+        log(f"{left} more wait for the next round")
     log(f"{len(todo)} roles {what}, written to {len(files)} files in {CHECK_DIR}")
     return files
 
@@ -112,13 +129,13 @@ def export(db, parts, size, log=print, recheck=None):
                                             "experience_max,brief",
                                   **({"shown": "is.true", "role_type": f"in.({recheck})"} if recheck
                                      else {"shown": "is.null"}),
-                                  "is_stale": "is.false", "order": "id.desc"})[: parts * size]
+                                  "is_stale": "is.false", "order": "id.desc"})
     rows = [{"id": r["id"], "company": r["company"],
              "sector": sectors.get(companies.get(r["company_id"], {}).get("sector"), ""),
              "title": r["title"], "city": r["location_city"],
              "years": [r["experience_min"], r["experience_max"]],
-             "about": (r["brief"] or "")[:2500]} for r in todo]
-    return _write(rows, size, log, "waiting")
+             "about": (r["brief"] or "")[:cfg()["posting_chars"]]} for r in todo]
+    return _write(rows, size, parts, log, "waiting")
 
 
 def export_unread(db, parts, size, log=print):
@@ -146,23 +163,27 @@ def export_unread(db, parts, size, log=print):
         rows.append({"id": r["id"], "company": r["company"],
                      "sector": sectors.get(companies.get(r["company_id"], {}).get("sector"), ""),
                      "title": r["title"], "city": r["location_city"],
-                     "years": [r["experience_min"], r["experience_max"]], "about": text[:2500]})
+                     "years": [r["experience_min"], r["experience_max"]], "about": text[:cfg()["posting_chars"]]})
     log(f"{short} more have too little posting text to judge from")
-    return _write(rows[: parts * size], size, log, "let in by a rule, unread")
+    return _write(rows, size, parts, log, "let in by a rule, unread")
 
 
 MIN_TEXT = 300      # below this a posting says too little to write a breakdown from
 
 
 def export_thin(db, parts, size, log=print):
-    """Write the shown roles with no breakdown anywhere (not the first system's, not their
-    own, not even a partial one) and enough posting text to write one from. The site keeps
-    these back until they have one (migration 020)."""
-    roles = db.select("sl_roles", {"select": "id,company,title,brief,old_job_id,summary,posted_at,first_seen_at",
-                                   "shown": "is.true", "is_stale": "is.false", "duties": "eq.{}",
-                                   "looking_for": "eq.{}", "order": "id.desc"})
+    """Write the shown roles to write up: first those with no breakdown at all (the site keeps
+    these back until they have one, migration 020), then those whose posting was opened again
+    and says more than their write-up was made from (`rewrite`, migration 025). Both need
+    enough posting text to write from."""
+    cols = "id,company,title,brief,old_job_id,summary,duties,rewrite,posted_at,first_seen_at"
+    live = {"select": cols, "shown": "is.true", "is_stale": "is.false", "order": "id.desc"}
+    roles = db.select("sl_roles", {**live, "duties": "eq.{}", "looking_for": "eq.{}"})
+    have = {r["id"] for r in roles}
+    again = [r for r in db.select("sl_roles", {**live, "rewrite": "is.true"}) if r["id"] not in have]
     since = (datetime.now(timezone.utc) - timedelta(days=cfg()["max_age_days"])).isoformat()
-    roles = [r for r in roles if (r.get("posted_at") or r.get("first_seen_at") or since) >= since]   # past it: hidden anyway
+    roles = [r for r in roles + again
+             if (r.get("posted_at") or r.get("first_seen_at") or since) >= since]   # past it: hidden anyway
     old, ids = {}, [r["old_job_id"] for r in roles if r["old_job_id"]]
     for i in range(0, len(ids), 150):
         for j in db.select("jobs", {"select": "id,duties,description_trimmed",
@@ -170,17 +191,18 @@ def export_thin(db, parts, size, log=print):
             old[j["id"]] = j
     rows, short = [], 0
     for r in roles:
-        j = old.get(r["old_job_id"]) or {}
-        if j.get("duties"):
+        j, redo = old.get(r["old_job_id"]) or {}, r["id"] not in have
+        if j.get("duties") and not redo:
             continue
         text = max(r["brief"] or "", j.get("description_trimmed") or "", key=len)
         if len(text) < MIN_TEXT:
             short += 1
             continue
         rows.append({"id": r["id"], "company": r["company"], "title": r["title"],
-                     "has_summary": bool(r["summary"]), "about": text[:3500]})
+                     "has_summary": bool(r["summary"]), "about": text[:cfg()["posting_chars"]],
+                     **({"rewrite": True} if redo else {})})
     log(f"{short} more have too little posting text to write from")
-    return _write(rows[: parts * size], size, log, "without a breakdown")
+    return _write(rows, size, parts, log, "to write up")
 
 
 def _lines(value, most=6, width=220):
@@ -194,6 +216,13 @@ def import_answers(db, model="claude-haiku", log=print):
     an answer carries a role type, and the breakdown when it carries one."""
     kinds = set(cfg()["role_types"]) | {"none"}
     rows, breakdowns, bad = [], [], 0
+    again = set()                # sent only for a new write-up: already judged, not judged again
+    for path in CHECK_DIR.glob("part-*.json"):
+        try:
+            again |= {r["id"] for r in json.loads(path.read_text()) if r.get("rewrite")}
+        except (ValueError, TypeError, KeyError):
+            pass
+    redone = set()
     for path in sorted(CHECK_DIR.glob("out-*.json")):
         try:
             answers = json.loads(path.read_text())
@@ -207,7 +236,11 @@ def import_answers(db, model="claude-haiku", log=print):
             summary = str(a["summary"])[:400] if a.get("summary") else None
             duties = _lines(a.get("duties"))
             checked = a.get("role_type") in kinds
-            if checked:
+            redone.add(a["id"])                            # read from the text as it is now
+            if a["id"] in again:
+                if checked and a["role_type"] == "none":
+                    continue                               # keeps the write-up it has
+            elif checked:
                 rows.append({"id": a["id"], "role_type": a["role_type"], "shown": a["role_type"] != "none",
                              "check_reason": str(a.get("reason") or "")[:300], "check_by": model,
                              "summary": summary})
@@ -222,5 +255,7 @@ def import_answers(db, model="claude-haiku", log=print):
         saved += db.rpc("sl_apply_checks", rows=rows[i:i + 500]) or 0
     for i in range(0, len(breakdowns), 500):
         written += db.rpc("sl_apply_breakdowns", rows=breakdowns[i:i + 500]) or 0
+    if redone:
+        db.rpc("sl_rewritten", ids=sorted(redone))
     log(f"{saved} answers saved ({sum(r['shown'] for r in rows)} shown), {written} breakdowns saved, {bad} unusable")
     return saved + written, sum(r["shown"] for r in rows)

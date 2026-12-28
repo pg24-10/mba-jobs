@@ -12,7 +12,7 @@ import re
 import time
 from datetime import datetime, timedelta, timezone
 
-from collector.settings import DATA
+from collector.settings import DATA, config
 from collector.sources import ats as ats_source
 from collector.sources import linkedin as li_source
 from collector.tagging import years_asked
@@ -68,7 +68,7 @@ def to_row(raw, company):
     exp_min, exp_max = raw.get("experience_min"), raw.get("experience_max")
     if exp_min is None and exp_max is None:
         exp_min, exp_max = years_asked(raw.get("description"))
-    brief = trim_requirements(raw.get("description")) if raw.get("description") else None
+    brief = cut(raw.get("description")) or None
     return {
         "dedupe_key": f"{company['company_key']}|{title_key(title)}|{fold(city or '')}",
         "company_id": company["id"], "company": company["name"], "posted_as": raw.get("company"),
@@ -79,8 +79,14 @@ def to_row(raw, company):
         "posted_at": raw.get("posted_at"), "first_seen_at": None,
         "experience_min": exp_min, "experience_max": exp_max,
         "employment_type": raw.get("employment_type"),
-        "brief": brief[:4000] if brief else None, "old_job_id": None,
+        "brief": brief, "old_job_id": None,
     }
+
+
+def cut(text):
+    """The part of a posting the Shortlist keeps (see posting_chars)."""
+    c = cfg()
+    return (trim_requirements(text, c["posting_chars"], c["posting_role_chars"]) or "")[:c["posting_chars"]] if text else ""
 
 
 def save(db, rows, olds=None, log=print):
@@ -143,7 +149,7 @@ def bridge(db, log=print):
             parts = [j.get("summary"),
                      "Does: " + "; ".join(j["duties"]) if j.get("duties") else None,
                      "Wants: " + "; ".join(j["looking_for"]) if j.get("looking_for") else None]
-            brief = "\n".join(p for p in parts if p) or j.get("description_trimmed")
+            brief = j.get("description_trimmed") or "\n".join(p for p in parts if p)
             row = {
                 "dedupe_key": f"{c['company_key']}|{title_key(j['title'])}|{fold(city or '')}",
                 "company_id": c["id"], "company": c["name"], "posted_as": j["company"],
@@ -154,7 +160,7 @@ def bridge(db, log=print):
                 "first_seen_at": j["first_seen_at"],
                 "experience_min": j["experience_min"], "experience_max": j["experience_max"],
                 "employment_type": j["employment_type"],
-                "brief": brief[:4000] if brief else None, "old_job_id": j["id"],
+                "brief": brief[:cfg()["posting_chars"]] if brief else None, "old_job_id": j["id"],
             }
             rows.append(row)
             olds.setdefault(row["dedupe_key"], j)
@@ -309,74 +315,122 @@ def linkedin(db, log=print, most=None, minutes=None):
 
 # ------------------------------------------------------------------ fill
 
-FILL_SITES = ("linkedin:", "naukri:", "iimjobs:")     # postings the fill step can open
+YEARS_DIR = DATA / "shortlist" / "years"
+BOARDS = ("greenhouse", "lever", "smartrecruiters", "oracle", "workday", "site")
+WORKERS = {"indeed": ("indeed",), "boards": BOARDS, "linkedin": ("linkedin",), "naukri": ("naukri",)}
+_ORDER = ("indeed",) + BOARDS + ("linkedin", "naukri")          # quickest site first
+
+
+def keep_text(db, role, brief, years, kind=None):
+    """Save a posting that was opened again: the longer text, the experience it asks for when
+    the role had none, and that it has been opened (filled_at). A role that turns out to ask
+    for more than the range allows comes off the list. When the text grew by enough to say
+    more than the write-up was made from, the role is marked for a new write-up (rewrite).
+    Returns (text kept, experience found, taken off)."""
+    s, old, new = cfg()["fill"], role.get("brief") or "", {"filled_at": now().isoformat()}
+    made = "Does: " in old or "Wants: " in old       # the first system's write-up, not a posting
+    grew = len(brief) > len(old) or (made and len(brief) >= s["thin_text"])
+    if grew:
+        new["brief"] = brief
+        seen = config("settings")["description_chars"] if made else len(old)
+        if len(brief) >= seen + s["rewrite_gain"]:
+            new["rewrite"] = True
+    low, high = years
+    found = role["experience_min"] is None and role["experience_max"] is None and (low is not None or high is not None)
+    gone = False
+    if found:
+        new["experience_min"], new["experience_max"] = low, high
+        if low is not None and low > Rules().max_exp:
+            new.update(shown=False, role_type="none", check_by="rule", check_reason=f"asks for {low:g}+ years")
+            new.pop("rewrite", None)
+            gone = True
+    if kind and not role.get("employment_type"):
+        new["employment_type"] = kind
+    db.update("sl_roles", {"id": role["id"]}, new)
+    return grew, found, gone
+
+
+FILL_ORDER = _ORDER + ("iimjobs",)
 
 
 def fill(db, log=print, most=None):
-    """Open the original posting of shown roles that have too little text to write up, and keep
-    the full text and the experience it asks for. Each posting is opened once (filled_at).
-    LinkedIn and Naukri are plain requests; IIMjobs pages need a headless browser."""
+    """Open the original posting of each shown role once (filled_at) and keep the longer text
+    and the experience it asks for: roles with too little text to write up first, then the
+    newest. Indeed, company boards, LinkedIn and Naukri are plain requests; IIMjobs pages need
+    a headless browser. A site that turns us away is left for another day."""
+    import requests
     s, days = cfg()["fill"], cfg()["max_age_days"]
     since = (now() - timedelta(days=days)).isoformat()
     roles = [r for r in db.select("sl_roles", {
                  "select": "id,source_ids,links,brief,experience_min,experience_max,employment_type,posted_at,first_seen_at",
                  "shown": "is.true", "is_stale": "is.false", "filled_at": "is.null", "order": "id.desc"})
-             if len(r["brief"] or "") < s["thin_text"] and (r["posted_at"] or r["first_seen_at"]) >= since
-             and any(i.startswith(FILL_SITES) for i in r["source_ids"])]
-    roles = roles[: most or s["per_run"]]
-    li, nk, iim, down = li_source.LinkedIn(log=log), None, None, set()
-    got = years = 0
+             if (r["posted_at"] or r["first_seen_at"]) >= since]
+    roles.sort(key=lambda r: len(r["brief"] or "") >= s["thin_text"])        # thin first, each newest first
+    tools, down, ok, bad = {}, set(), {}, {}
+
+    def tool(name, make):
+        if name not in tools:
+            tools[name] = make()
+        return tools[name]
+
+    def posting(r, site):
+        """(text, employment type) of this role's posting on one site."""
+        key = next(i for i in r["source_ids"] if i.startswith(site + ":")).split(":", 1)[1]
+        if site == "indeed":
+            return _indeed_texts([key.removeprefix("in-")]).get(key.removeprefix("in-"), ""), None
+        if site in BOARDS:
+            return _board_text(tool("ats", lambda: ats_source.ATS(log=log)), r, site), None
+        if site == "linkedin":
+            info = tool("li", lambda: li_source.LinkedIn(log=log)).detail(key)
+        elif site == "naukri":
+            from collector.sources.jobspy_sources import NaukriPages
+            info = tool("nk", lambda: NaukriPages(s["naukri_delay_seconds"])).details(key.removeprefix("nk-"))
+        else:
+            url = next((u for u in r.get("links") or [] if "iimjobs.com/j/" in u), None)
+            if not url:
+                return None
+            from collector.sources.iimjobs import IIMPages
+            info = tool("iim", IIMPages).details(url)
+        return (info or {}).get("description") or "", (info or {}).get("employment_type")
+
+    tried = got = years = gone = 0
     for r in roles:
-        text, kind, reached = "", None, False
-        for sid in r["source_ids"]:
-            site, _, key = sid.partition(":")
-            if site in down or not sid.startswith(FILL_SITES):
-                continue
+        if tried >= (most or s["per_run"]):
+            break
+        have = {i.partition(":")[0] for i in r["source_ids"]}
+        text, kind, settled = "", None, False
+        for site in [x for x in FILL_ORDER if x in have and x not in down]:
             try:
-                if site == "linkedin":
-                    info = li.detail(key)
-                elif site == "iimjobs":
-                    url = next((u for u in r.get("links") or [] if "iimjobs.com/j/" in u), None)
-                    if not url:
-                        continue
-                    if iim is None:
-                        from collector.sources.iimjobs import IIMPages
-                        iim = IIMPages()
-                    info = iim.details(url)
-                else:
-                    if nk is None:
-                        from collector.sources.jobspy_sources import NaukriPages
-                        nk = NaukriPages(s["naukri_delay_seconds"])
-                    info = nk.details(key.removeprefix("nk-"))
+                found = posting(r, site)
             except li_source.Blocked as e:
                 log(f"  {site} stopped early: {e}")
                 down.add(site)
                 continue
-            reached = True
-            if info and len(info.get("description") or "") > len(text):
-                text, kind = info["description"], info.get("employment_type")
+            except (requests.RequestException, OSError) as e:
+                bad[site] = bad.get(site, 0) + 1
+                if not ok.get(site):                 # never answered today: not this posting's fault
+                    if bad[site] >= 5:
+                        log(f"  {site} is not answering ({type(e).__name__}); left for another day")
+                        down.add(site)
+                    continue
+                found = ("", None)
+            if found is None:
+                continue
+            ok[site] = ok.get(site, 0) + 1
+            settled = True
+            if len(found[0]) > len(text):
+                text, kind = found
             if len(text) >= s["thin_text"]:
                 break
-        if not reached:
-            if down >= {i.rstrip(":") for i in FILL_SITES}:
-                break
+        if not settled:
             continue                               # its site is blocked today; try another day
-        new = {"filled_at": now().isoformat()}
-        brief = (trim_requirements(text) or "")[:4000] if text else ""
-        if len(brief) > len(r["brief"] or ""):
-            new["brief"] = brief
-            got += 1
-        if text and r["experience_min"] is None and r["experience_max"] is None:
-            low, high = years_asked(text)
-            if low is not None or high is not None:
-                new["experience_min"], new["experience_max"] = low, high
-                years += 1
-        if kind and not r["employment_type"]:
-            new["employment_type"] = kind
-        db.update("sl_roles", {"id": r["id"]}, new)
-    if iim is not None:
-        iim.close()
-    log(f"  fill: {len(roles)} thin roles, fuller text for {got}, experience found for {years}")
+        tried += 1
+        a, b, c = keep_text(db, r, cut(text), years_asked(text) if text else (None, None), kind)
+        got, years, gone = got + a, years + b, gone + c
+    if "iim" in tools:
+        tools["iim"].close()
+    log(f"  fill: {tried} postings opened, fuller text for {got}, experience found for {years}"
+        + (f", {gone} above the range taken off" if gone else ""))
     return got, years
 
 
@@ -392,16 +446,13 @@ def mark_stale(db, log=print):
 # its own worker so they can run side by side; a worker picks up where its file stops, and
 # waits out a dropped connection instead of failing.
 
-YEARS_DIR = DATA / "shortlist" / "years"
-BOARDS = ("greenhouse", "lever", "smartrecruiters", "oracle", "workday", "site")
-WORKERS = {"indeed": ("indeed",), "boards": BOARDS, "linkedin": ("linkedin",), "naukri": ("naukri",)}
-_ORDER = ("indeed",) + BOARDS + ("linkedin", "naukri")          # quickest site first
+TEXT_DIR = DATA / "shortlist" / "text"       # the same workers, keeping each posting's text too
 
 
-def _years_done():
+def _years_done(folder=None):
     """{role id: {site: line}} from the workers' files."""
     done = {}
-    for f in sorted(YEARS_DIR.glob("*.jsonl")):
+    for f in sorted((folder or YEARS_DIR).glob("*.jsonl")):
         for line in f.read_text().splitlines():
             if line.strip():
                 d = json.loads(line)
@@ -486,23 +537,29 @@ def _WORDS_TO_DIGITS(text):
     return _WORD_YEARS.sub(_digits, text)
 
 
-def open_years(db, worker, log=print, wait=60):
+def open_years(db, worker, log=print, wait=60, full=False):
     """One worker of the catch-up: open its postings and write what each asks for to its file.
-    Run again any time: postings already in the files are skipped."""
+    Run again any time: postings already in the files are skipped. With `full` it opens every
+    shown role whose posting has not been opened before (the ones with no experience figure
+    first) and keeps the text as well, for the longer write-up."""
     import requests
-    sites = WORKERS[worker]
-    YEARS_DIR.mkdir(parents=True, exist_ok=True)
-    roles = db.select("sl_roles", {"select": "id,source_ids,links", "shown": "is.true", "is_stale": "is.false",
-                                   "experience_min": "is.null", "experience_max": "is.null", "order": "id"})
-    done = _years_done()
+    sites, folder = WORKERS[worker], TEXT_DIR if full else YEARS_DIR
+    folder.mkdir(parents=True, exist_ok=True)
+    blank = {"experience_min": "is.null", "experience_max": "is.null"}
+    roles = db.select("sl_roles", {"select": "id,source_ids,links,experience_min,experience_max",
+                                   "shown": "is.true", "is_stale": "is.false", "order": "id.desc",
+                                   **({"filled_at": "is.null"} if full else blank)})
+    roles.sort(key=lambda r: r["experience_min"] is not None or r["experience_max"] is not None)
+    done = _years_done(folder)
     todo = [(r, s) for r in roles for s in [_years_site(r, done.get(r["id"], {}))] if s in sites]
     log(f"  years {worker}: {len(todo)} postings to open")
-    out = open(YEARS_DIR / f"{worker}.jsonl", "a")
+    out = open(folder / f"{worker}.jsonl", "a")
 
     def keep(role, site, text):
         low, high = years_asked(text)
         out.write(json.dumps({"id": role["id"], "site": site, "chars": len(text or ""), "low": low,
-                              "high": high, "near": _near(text or "", low)}) + "\n")
+                              "high": high, "near": _near(text or "", low),
+                              **({"text": cut(text)} if full else {})}) + "\n")
         out.flush()
 
     def patient(fn):                 # a dropped connection: wait for it to come back, then go on
@@ -581,3 +638,24 @@ def save_years(db, log=print, dry=False):
     log(f"  years: {len(done)} roles tried, {opened} postings read, {got} state their years, "
         f"{gone} of them above {most} years taken off" + (" (nothing saved)" if dry else ""))
     return got, gone
+
+
+def save_text(db, log=print):
+    """Save the postings the workers opened with their text (text-open): the longer text, the
+    experience asked for, and a mark for a new write-up where the text grew. A role stays
+    untouched while one of its sites is still to be tried."""
+    done = _years_done(TEXT_DIR)
+    roles = {r["id"]: r for r in db.select("sl_roles", {
+        "select": "id,source_ids,brief,experience_min,experience_max,employment_type",
+        "shown": "is.true", "is_stale": "is.false", "filled_at": "is.null"})}
+    kept = got = years = gone = 0
+    for rid, by in done.items():
+        r = roles.get(rid)
+        if not r or _years_site(r, by):
+            continue
+        d = next((x for x in by.values() if x.get("text")), None) or {}
+        a, b, c = keep_text(db, r, d.get("text") or "", (d.get("low"), d.get("high")))
+        kept, got, years, gone = kept + 1, got + a, years + b, gone + c
+    log(f"  text: {kept} roles saved, fuller text for {got}, experience found for {years}, "
+        f"{gone} above the range taken off")
+    return got, years
