@@ -20,6 +20,7 @@
 """
 
 import argparse
+import time
 from collections import Counter
 
 from collector.db import DB
@@ -81,6 +82,12 @@ def report(db):
     print("companies with a shown role:", len({r["company"] for r in roles if r["shown"]}))
 
 
+# The scheduled run is cut off after 240 minutes. Its search may use `--minutes`; everything up
+# to and including opening postings must be done this many minutes after that, which leaves
+# time to mark stale roles and clean up.
+FILL_EXTRA_MINUTES = 60
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("command")
@@ -117,6 +124,11 @@ def main():
         "report": lambda: report(db),
     }
     if a.command == "daily":
+        began = time.time()
+        if a.minutes:        # opening postings gets what is left of the search's time plus a little,
+            # never less than ten minutes, so the steps after it always run
+            steps["fill"] = lambda: run(db, "fill", lambda: collect.fill(
+                db, most=a.most, minutes=max(10, a.minutes + FILL_EXTRA_MINUTES - (time.time() - began) / 60)))
         for step in ("boards", "linkedin", "bridge", "fill"):
             try:
                 steps[step]()

@@ -333,3 +333,14 @@ def test_a_role_sent_only_for_a_new_write_up_is_not_judged_again(tmp_path, monke
     assert [r["id"] for r in sent["sl_apply_checks"]] == [3]
     assert [r["id"] for r in sent["sl_apply_breakdowns"]] == [1, 3]
     assert sent["sl_rewritten"] == [1, 2, 3]
+
+
+def test_years_asked_reads_an_ask_without_the_word_experience():
+    from shortlist.collect import years_asked
+    assert years_asked("What You Bring 3+ years in a customer-facing role") == (3, None)
+    assert years_asked("MBA from a business school. 8 or more years of brand marketing") == (8, None)
+    assert years_asked("Qualifications 3-5+ years of Capital Markets, Treasury or Asset Management work") == (3, 5)
+    assert years_asked("At least 3 years managing corporate travel programmes") == (3, None)
+    assert years_asked("Experience: No experience mandatory, we want people willing to learn") == (0, None)
+    assert years_asked("Trusted by customers for 50+ years") == (None, None)          # the company's age
+    assert years_asked("A firm with 25+ years of heritage in lending") == (None, None)

@@ -274,6 +274,34 @@ def _digits(m):
     return _WORDS[m.group(1).lower()] + (m.group(2) or "") + (_WORDS[m.group(3).lower()] if m.group(3) else "")
 
 
+# An ask that is clear without the word "experience" beside it: "3+ years in a customer-facing
+# role", "8 or more years", "3-5+ years of ... experience", "at least 4 years", "minimum of 6 years".
+_ASK = re.compile(r"\b(\d{1,2})(?:\s*(?:-|–|to)\s*(\d{1,2}))?\s*(?:\+|or more|plus)\s*(?:years?|yrs?)\b|"
+                  r"\b(?:at least|a minimum of|minimum of|minimum|min\.?)\s*:?\s*(\d{1,2})\s*(?:years?|yrs?)\b", re.I)
+# ... unless it is the company's age or record: "trusted for 50+ years", "25+ years of heritage"
+_AGE_BEFORE = re.compile(r"\b(?:for|over|since|past|last|nearly|almost|spanning|with|has|have|our)\W+(?:\w+\W+){0,2}$", re.I)
+_AGE_AFTER = re.compile(r"^\W*(?:of\s+)?(?:\w+\s+)?(?:heritage|history|legacy|ago|old|in business|of (?:trust|excellence|"
+                        r"innovation|service|leadership|growth|operations?)|track record|presence|journey|now\b)", re.I)
+_NONE_NEEDED = re.compile(r"\bno\s+(?:prior\s+|previous\s+|work\s+)?experience\s+(?:is\s+)?(?:mandatory|required|needed|necessary)", re.I)
+
+
+def _plain_ask(text):
+    """(min, max) from wordings that state an ask outright; the largest minimum, as in read_years.
+    "No experience required" reads as 0. (None, None) when there is none."""
+    found = []
+    for m in _ASK.finditer(text):
+        lo, hi = float(m.group(1) or m.group(3)), float(m.group(2)) if m.group(2) else None
+        if lo > 20 or (hi is not None and hi < lo):
+            continue
+        if m.group(1) and (_AGE_BEFORE.search(text[max(0, m.start() - 40):m.start()])
+                           or _AGE_AFTER.search(text[m.end():m.end() + 40])):
+            continue
+        found.append((lo, hi))
+    if found:
+        return max(found, key=lambda f: f[0])
+    return (0.0, None) if _NONE_NEEDED.search(text) else (None, None)
+
+
 def years_asked(text):
     """(min, max) years of experience a posting asks for, or (None, None). Reads "2+ years",
     "minimum 6 years", "five years" and "3 to 5 yrs" when experience is mentioned nearby; a
@@ -283,6 +311,8 @@ def years_asked(text):
     text = _SPLIT_RANGE.sub(r"\1 to \2 years", _MIN_MAX.sub(r"\1 to \2 years of experience", text))
     text = _UP_TO.sub(r"0 to \1 ", text)
     low, high = read_years(text)
+    if low is None:
+        low, high = _plain_ask(text)
     return (low, high) if low is not None else experience_range(text)
 
 

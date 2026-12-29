@@ -353,11 +353,13 @@ def keep_text(db, role, brief, years, kind=None):
 FILL_ORDER = _ORDER + ("iimjobs",)
 
 
-def fill(db, log=print, most=None):
+def fill(db, log=print, most=None, minutes=None):
     """Open the original posting of each shown role once (filled_at) and keep the longer text
     and the experience it asks for: roles with too little text to write up first, then the
     newest. Indeed, company boards, LinkedIn and Naukri are plain requests; IIMjobs pages need
-    a headless browser. A site that turns us away is left for another day."""
+    a headless browser. A site that turns us away is left for another day. With `minutes` it
+    stops after that long (sites that push back can make one posting take minutes); each
+    posting is saved as it is read, so the rest simply wait for the next run."""
     import requests
     s, days = cfg()["fill"], cfg()["max_age_days"]
     since = (now() - timedelta(days=days)).isoformat()
@@ -394,8 +396,12 @@ def fill(db, log=print, most=None):
         return (info or {}).get("description") or "", (info or {}).get("employment_type")
 
     tried = got = years = gone = 0
+    deadline = time.time() + minutes * 60 if minutes else None
     for r in roles:
         if tried >= (most or s["per_run"]):
+            break
+        if deadline and time.time() > deadline:
+            log("  fill stopped early: time limit for this run reached")
             break
         have = {i.partition(":")[0] for i in r["source_ids"]}
         text, kind, settled = "", None, False

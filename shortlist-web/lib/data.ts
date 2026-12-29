@@ -261,6 +261,7 @@ export function ago(iso: string) {
 export function years(r: Role) {
   const [a, b] = [r.experience_min, r.experience_max];
   if (a == null && b == null) return null;
+  if (a === 0 && b == null) return "No experience needed";
   if (a != null && b != null && a !== b) return `${a}–${b} years`;
   return `${a ?? b}${a != null && b == null ? "+" : ""} years`;
 }
