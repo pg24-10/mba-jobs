@@ -478,6 +478,7 @@ def live_check(db, log=print, most=None, minutes=None, make=None):
             elif site == "linkedin":
                 tools[site] = li_source.LinkedIn(log=log)
                 tools[site].deadline = deadline
+                tools[site].offline_wait = min(tools[site].offline_wait, 5 * 60)   # a drop must not eat the run
             else:
                 from collector.sources.jobspy_sources import NaukriPages
                 tools[site] = NaukriPages(cfg()["fill"]["naukri_delay_seconds"])
@@ -485,41 +486,60 @@ def live_check(db, log=print, most=None, minutes=None, make=None):
 
     deadline = time.time() + minutes * 60
     looked = closed = 0
-    for r in roles:
-        if time.time() > deadline:
-            log("  live check stopped early: time limit for this run reached")
-            break
-        if all(site in down or left[site] <= 0 for site in left):
-            break
-        ids = [(site, i.split(":", 1)[1]) for site in ("naukri", "linkedin")      # Naukri first: it is quick,
-               for i in r["source_ids"] if i.startswith(site + ":")]              # and one open posting settles it
-        if not ids or any(site in down or left[site] <= 0 for site, _ in ids):
-            continue
-        answer = True
-        for site, key in ids:
+
+    def ask(r, site):
+        """True: every posting of this role on the site is closed. False: one is open.
+        None: could not tell, or the site is not to be asked any more today."""
+        for i in r["source_ids"]:
+            if not i.startswith(site + ":"):
+                continue
+            if site in down or left[site] <= 0 or time.time() > deadline:
+                return None
+            key = i.split(":", 1)[1]
             try:
                 left[site] -= 1
                 one = reader(site).closed(key.removeprefix("nk-") if site == "naukri" else key)
             except li_source.TimeUp:
-                one = None
+                return None
             except li_source.Blocked as e:
                 log(f"  {site} stopped early: {e}")
                 down.add(site)
-                one = None
+                return None
             except Exception as e:                    # a site not answering is never "closed"
                 log(f"  {site} could not be read ({type(e).__name__}); left for another day")
                 down.add(site)
-                one = None
+                return None
             if one is not True:
-                answer = one
-                break
-        if answer is None:
-            continue
+                return one
+        return True
+
+    def settle(r, answer):
+        nonlocal looked, closed
         looked += 1
         closed += answer
         stamp = now().isoformat()
         db.update("sl_roles", {"id": r["id"]}, {"live_checked_at": stamp, "closed_at": stamp, "is_stale": True}
                   if answer else {"live_checked_at": stamp})
+
+    # Naukri answers first, for every role it can: it is quick, and a role it shows open is
+    # settled without LinkedIn. Then LinkedIn, starting with the roles Naukri called closed.
+    on = lambda r, site: any(i.startswith(site + ":") for i in r["source_ids"])
+    queue = []
+    for r in [r for r in roles if on(r, "naukri")]:
+        answer = ask(r, "naukri")
+        if answer and on(r, "linkedin"):
+            queue.append(r)
+        elif answer is not None:
+            settle(r, answer)
+    for r in queue + [r for r in roles if not on(r, "naukri")]:
+        if "linkedin" in down or left["linkedin"] <= 0:
+            break
+        if time.time() > deadline:
+            log("  live check stopped early: time limit for this run reached")
+            break
+        answer = ask(r, "linkedin")
+        if answer is not None:
+            settle(r, answer)
     log(f"  live check: {looked} older roles looked at, {closed} closed and taken off; "
         f"{max(0, len(roles) - looked)} still to look at")
     return looked, closed
