@@ -457,10 +457,11 @@ def live_check(db, log=print, most=None, minutes=None, make=None):
     minutes = minutes or s["minutes"]
     until = (now() - timedelta(days=s["after_days"])).isoformat()
     again = (now() - timedelta(days=s["recheck_days"])).isoformat()
+    since = (now() - timedelta(days=s["shown_days"])).isoformat()      # older than this the site hides anyway
     roles = [r for r in db.select("sl_roles", {
                  "select": "id,source_ids,posted_at,first_seen_at,live_checked_at",
                  "shown": "is.true", "is_stale": "is.false", "written": "is.true"})
-             if (r["posted_at"] or r["first_seen_at"]) <= until
+             if since <= (r["posted_at"] or r["first_seen_at"]) <= until
              and (r["live_checked_at"] or "") < again
              and any(i.startswith(("naukri:", "linkedin:")) for i in r["source_ids"])]
     # roles Naukri can answer for go first: it is quick, and LinkedIn's push-backs would
