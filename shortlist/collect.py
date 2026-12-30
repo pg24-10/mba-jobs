@@ -447,6 +447,80 @@ def mark_stale(db, log=print):
     return n
 
 
+def live_check(db, log=print, most=None, minutes=None, make=None):
+    """Open older listed roles again on LinkedIn and Naukri and take off the ones whose posting
+    has closed. A role is closed only when every LinkedIn and Naukri posting we know for it is
+    closed; one open posting keeps it, and "could not tell" leaves it for another night.
+    Oldest first, never-checked first. Roles found only on Indeed, IIMjobs or a company board
+    are not looked at (those sites cannot tell us). `make` builds the site readers (tests)."""
+    s = cfg()["live"]
+    minutes = minutes or s["minutes"]
+    until = (now() - timedelta(days=s["after_days"])).isoformat()
+    again = (now() - timedelta(days=s["recheck_days"])).isoformat()
+    roles = [r for r in db.select("sl_roles", {
+                 "select": "id,source_ids,posted_at,first_seen_at,live_checked_at",
+                 "shown": "is.true", "is_stale": "is.false", "written": "is.true"})
+             if (r["posted_at"] or r["first_seen_at"]) <= until
+             and (r["live_checked_at"] or "") < again]
+    roles.sort(key=lambda r: (r["live_checked_at"] or "", r["posted_at"] or r["first_seen_at"]))
+    make = make or {}
+    tools, down = {}, set()
+    left = {"linkedin": most or s["linkedin_per_run"], "naukri": most or s["naukri_per_run"]}
+
+    def reader(site):
+        if site not in tools:
+            if site in make:
+                tools[site] = make[site]()
+            elif site == "linkedin":
+                tools[site] = li_source.LinkedIn(log=log)
+                tools[site].deadline = deadline
+            else:
+                from collector.sources.jobspy_sources import NaukriPages
+                tools[site] = NaukriPages(cfg()["fill"]["naukri_delay_seconds"])
+        return tools[site]
+
+    deadline = time.time() + minutes * 60
+    looked = closed = 0
+    for r in roles:
+        if time.time() > deadline:
+            log("  live check stopped early: time limit for this run reached")
+            break
+        if all(site in down or left[site] <= 0 for site in left):
+            break
+        ids = [(site, i.split(":", 1)[1]) for site in ("naukri", "linkedin")      # Naukri first: it is quick,
+               for i in r["source_ids"] if i.startswith(site + ":")]              # and one open posting settles it
+        if not ids or any(site in down or left[site] <= 0 for site, _ in ids):
+            continue
+        answer = True
+        for site, key in ids:
+            try:
+                left[site] -= 1
+                one = reader(site).closed(key.removeprefix("nk-") if site == "naukri" else key)
+            except li_source.TimeUp:
+                one = None
+            except li_source.Blocked as e:
+                log(f"  {site} stopped early: {e}")
+                down.add(site)
+                one = None
+            except Exception as e:                    # a site not answering is never "closed"
+                log(f"  {site} could not be read ({type(e).__name__}); left for another day")
+                down.add(site)
+                one = None
+            if one is not True:
+                answer = one
+                break
+        if answer is None:
+            continue
+        looked += 1
+        closed += answer
+        stamp = now().isoformat()
+        db.update("sl_roles", {"id": r["id"]}, {"live_checked_at": stamp, "closed_at": stamp, "is_stale": True}
+                  if answer else {"live_checked_at": stamp})
+    log(f"  live check: {looked} older roles looked at, {closed} closed and taken off; "
+        f"{max(0, len(roles) - looked)} still to look at")
+    return looked, closed
+
+
 # ------------------------------------------------------------------ years catch-up
 # Shown roles with no experience figure: open the original posting again, read the years from
 # the whole text, keep the answer in a file (one line a role), then save. Each kind of site is

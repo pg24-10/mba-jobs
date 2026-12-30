@@ -26,6 +26,7 @@ from . import Blocked, NetworkDown, TimeUp
 
 SEARCH_URL = "https://www.linkedin.com/jobs-guest/jobs/api/seeMoreJobPostings/search"
 DETAIL_URL = "https://www.linkedin.com/jobs-guest/jobs/api/jobPosting/{job_id}"
+CLOSED = re.compile(r"closed-job__flavor--closed|No longer accepting applications")
 COMPANY_URL = "https://www.linkedin.com/company/{slug}"
 JOB_URL = "https://www.linkedin.com/jobs/view/{job_id}"
 
@@ -103,6 +104,7 @@ class LinkedIn:
         })
         self._last = 0.0
         self.deadline = None          # time.time() value; past it, stop with TimeUp
+        self.last_status = None       # HTTP status of the last answer (None behind a sign-in wall)
 
     def _time_left(self, needed=0.0):
         if self.deadline and time.time() + needed >= self.deadline:
@@ -151,6 +153,7 @@ class LinkedIn:
                 quick = 0
                 self._push_back(r.status_code)
                 continue
+            self.last_status = None if "authwall" in r.url else r.status_code
             if "authwall" in r.url:
                 return None
             if r.status_code >= 400:
@@ -161,6 +164,16 @@ class LinkedIn:
             else:
                 self.wait = max(self.delay, self.wait * 0.9)
             return r.text
+
+    def closed(self, job_id):
+        """Has this posting closed? True: LinkedIn says it no longer takes applications, or
+        the page is gone (404). False: it is open. None: could not tell this time."""
+        body = self._get(DETAIL_URL.format(job_id=job_id))
+        if body is None:
+            return True if self.last_status == 404 else None
+        if CLOSED.search(body):
+            return True
+        return False if "show-more-less-html__markup" in body or "topcard" in body else None
 
     def _push_back(self, why):
         """LinkedIn asked us to slow down: rest (5, 5, 10, 10, 20, 20, 30, 30 min by default),

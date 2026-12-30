@@ -246,6 +246,16 @@ fill:
   rewrite_gain: 300           # text this much longer than the write-up was made from: write it up again
   naukri_delay_seconds: 4
 
+# Older roles are opened again to see whether the posting has closed (LinkedIn says "No longer
+# accepting applications", Naukri says the job has expired). A closed role is taken off.
+# Indeed and IIMjobs cannot be checked this way: Indeed still shows postings months old.
+live:
+  after_days: 21            # only roles at least this old (none younger was closed in a sample of 24)
+  recheck_days: 4           # an open role is looked at again after this long
+  linkedin_per_run: 120     # LinkedIn pushes back, so the rest wait for the next night (oldest first)
+  naukri_per_run: 200
+  minutes: 25               # the nightly run gives the check at most this long
+
 # Company boards: read every current India job, however old, up to this many days.
 board_days: 120
 

@@ -344,3 +344,82 @@ def test_years_asked_reads_an_ask_without_the_word_experience():
     assert years_asked("Experience: No experience mandatory, we want people willing to learn") == (0, None)
     assert years_asked("Trusted by customers for 50+ years") == (None, None)          # the company's age
     assert years_asked("A firm with 25+ years of heritage in lending") == (None, None)
+
+
+def test_live_check_takes_off_only_roles_whose_every_posting_is_closed(monkeypatch):
+    from datetime import timedelta
+    from shortlist import collect
+    old = (collect.now() - timedelta(days=25)).isoformat()
+    young = (collect.now() - timedelta(days=10)).isoformat()
+    lately = (collect.now() - timedelta(days=1)).isoformat()
+
+    def role(i, ids, posted=old, checked=None):
+        return {"id": i, "source_ids": ids, "posted_at": posted, "first_seen_at": posted, "live_checked_at": checked}
+
+    rows = [role(1, ["linkedin:closed1"]),                          # closed: taken off
+            role(2, ["linkedin:open1"]),                            # open: stays, stamped
+            role(3, ["linkedin:closed2", "naukri:nk-open2"]),       # Naukri open settles it, LinkedIn not asked
+            role(4, ["linkedin:closed3", "naukri:nk-closed4"]),     # both closed: taken off
+            role(5, ["linkedin:unsure"]),                           # could not tell: untouched
+            role(6, ["indeed:in-x"]),                               # cannot be checked: untouched
+            role(7, ["linkedin:closed5"], posted=young),            # too young: not looked at
+            role(8, ["linkedin:closed6"], checked=lately)]          # looked at yesterday: not again
+
+    class DB:
+        def __init__(self): self.saved = {}
+        def select(self, table, params): return rows
+        def update(self, table, match, values): self.saved[match["id"]] = values
+
+    asked = []
+
+    class Site:
+        def closed(self, key):
+            asked.append(key)
+            return None if key == "unsure" else key.startswith("closed")
+
+    db = DB()
+    out = collect.live_check(db, log=lambda m: None, make={"linkedin": Site, "naukri": Site})
+    assert out == (4, 2)
+    assert sorted(db.saved) == [1, 2, 3, 4]
+    assert db.saved[1]["is_stale"] is True and db.saved[1]["closed_at"]
+    assert db.saved[4]["is_stale"] is True
+    assert set(db.saved[2]) == set(db.saved[3]) == {"live_checked_at"}
+    assert "closed2" not in asked and "closed5" not in asked and "closed6" not in asked
+    assert "open2" in asked and "closed4" in asked            # the "nk-" is taken off for Naukri
+
+
+def test_live_check_never_calls_a_role_closed_when_the_site_pushes_back():
+    from datetime import timedelta
+    from shortlist import collect
+    from collector.sources import Blocked
+    old = (collect.now() - timedelta(days=25)).isoformat()
+    rows = [{"id": i, "source_ids": [f"linkedin:{i}"], "posted_at": old, "first_seen_at": old,
+             "live_checked_at": None} for i in (1, 2, 3)]
+
+    class DB:
+        saved = {}
+        def select(self, table, params): return rows
+        def update(self, table, match, values): self.saved[match["id"]] = values
+
+    class Site:
+        calls = 0
+        def closed(self, key):
+            Site.calls += 1
+            raise Blocked("3 blocks")
+
+    assert collect.live_check(DB(), log=lambda m: None, make={"linkedin": Site}) == (0, 0)
+    assert DB.saved == {} and Site.calls == 1                 # stops asking after the push-back
+
+
+def test_linkedin_closed_reads_the_page_and_the_status():
+    from collector.sources import linkedin as L
+    li = L.LinkedIn(log=lambda m: None)
+    pages = {"a": ('<figcaption class="closed-job__flavor--closed">No longer accepting applications</figcaption>', 200),
+             "b": ('<div class="show-more-less-html__markup">Run pricing.</div>', 200),
+             "c": (None, 404), "d": (None, 500), "e": ("<html>sign in</html>", 200)}
+
+    def get(url, params=None):
+        body, li.last_status = pages[url.rsplit("/", 1)[1]]
+        return body
+    li._get = get
+    assert [li.closed(k) for k in "abcde"] == [True, False, True, None, None]

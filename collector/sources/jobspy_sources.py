@@ -142,6 +142,37 @@ class NaukriPages:
         self.scraper.scraper_input = ScraperInput(site_name=[Site.NAUKRI])
         self.scraper.session = create_session(TLSRotating(None), self.scraper.scraper_input)
 
+    def closed(self, job_id):
+        """Has this posting closed? True: Naukri says the job has expired. False: the page
+        opens. None: could not tell this time. Raises Blocked on a captcha."""
+        from jobspy.naukri.constant import job_page_headers
+        from jobspy.naukri.util import generate_nkparam
+
+        time.sleep(max(0.0, self._last + self.delay + random.uniform(0, 2) - time.time()))
+        self._last = time.time()
+        self.requests += 1
+        s = self.scraper
+        try:
+            r = s.session.get(f"{s.job_page_url}/{job_id}",
+                              headers=job_page_headers | {"nkparam": generate_nkparam(job_id)})
+        except Exception:
+            self._errors += 1
+            if self._errors >= 5:
+                raise RuntimeError("could not reach Naukri job pages (5 tries in a row)")
+            return None
+        self._errors = 0
+        if r.status_code == 406:
+            raise Blocked("Naukri asked for a captcha (406)")
+        try:
+            data = r.json()
+        except Exception:
+            return None
+        if not isinstance(data, dict):
+            return None
+        if str((data.get("metaSearch") or {}).get("isExpiredJob")) == "1":
+            return True
+        return False if r.status_code == 200 and data.get("jobDetails") else None
+
     def details(self, job_id):
         """Fields for one job, or None. Raises Blocked on a captcha."""
         from jobspy.model import DescriptionFormat

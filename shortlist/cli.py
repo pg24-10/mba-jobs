@@ -6,7 +6,8 @@
   boards           read the companies' own careers boards (--only workday on the Mac)
   linkedin         search LinkedIn company by company
   fill             open the original posting of each shown role once: longer text, years asked for
-  daily            what the scheduled run does: boards, linkedin, bridge, fill, stale marking, clean-up
+  daily            what the scheduled run does: boards, linkedin, bridge, fill, live, stale marking, clean-up
+  live             open older roles again and take off the ones whose posting has closed
   years            read the years asked for from the text of shown roles that state none
   years-open       catch-up: open those roles' postings again (--only indeed|boards|linkedin|naukri)
   years-save       catch-up: save what years-open read (--thin: count only, save nothing)
@@ -115,6 +116,7 @@ def main():
                                  check.export_thin(db, a.parts, a.size) if a.thin
                                  else check.export(db, a.parts, a.size, recheck=a.recheck)),
         "check-import": lambda: run(db, "check", lambda: check.import_answers(db)),
+        "live": lambda: run(db, "live", lambda: collect.live_check(db, most=a.most, minutes=a.minutes)),
         "years": lambda: run(db, "years", lambda: collect.read_missing_years(db)),
         "years-open": lambda: collect.open_years(db, a.only or "indeed"),
         "text-open": lambda: collect.open_years(db, a.only or "indeed", full=True),
@@ -129,7 +131,8 @@ def main():
             # never less than ten minutes, so the steps after it always run
             steps["fill"] = lambda: run(db, "fill", lambda: collect.fill(
                 db, most=a.most, minutes=max(10, a.minutes + FILL_EXTRA_MINUTES - (time.time() - began) / 60)))
-        for step in ("boards", "linkedin", "bridge", "fill"):
+        steps["live"] = lambda: run(db, "live", lambda: collect.live_check(db))   # its own time limit (config)
+        for step in ("boards", "linkedin", "bridge", "fill", "live"):
             try:
                 steps[step]()
             except Exception as e:                 # one step failing never stops the others
