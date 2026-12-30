@@ -363,7 +363,8 @@ def test_live_check_takes_off_only_roles_whose_every_posting_is_closed(monkeypat
             role(5, ["linkedin:unsure"]),                           # could not tell: untouched
             role(6, ["indeed:in-x"]),                               # cannot be checked: untouched
             role(7, ["linkedin:closed5"], posted=young),            # too young: not looked at
-            role(8, ["linkedin:closed6"], checked=lately)]          # looked at yesterday: not again
+            role(8, ["linkedin:closed6"], checked=lately),          # looked at yesterday: not again
+            role(9, ["linkedin:closed7"], posted=(collect.now() - timedelta(days=40)).isoformat())]  # too old to be on the site
 
     class DB:
         def __init__(self): self.saved = {}
@@ -384,7 +385,7 @@ def test_live_check_takes_off_only_roles_whose_every_posting_is_closed(monkeypat
     assert db.saved[1]["is_stale"] is True and db.saved[1]["closed_at"]
     assert db.saved[4]["is_stale"] is True
     assert set(db.saved[2]) == set(db.saved[3]) == {"live_checked_at"}
-    assert "closed2" not in asked and "closed5" not in asked and "closed6" not in asked
+    assert "closed2" not in asked and "closed5" not in asked and "closed6" not in asked and "closed7" not in asked
     assert "open2" in asked and "closed4" in asked            # the "nk-" is taken off for Naukri
 
 

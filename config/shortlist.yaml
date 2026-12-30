@@ -251,6 +251,7 @@ fill:
 # Indeed and IIMjobs cannot be checked this way: Indeed still shows postings months old.
 live:
   after_days: 21            # only roles at least this old (none younger was closed in a sample of 24)
+  shown_days: 31            # the site stops showing a role at this age, so older ones are not checked
   recheck_days: 4           # an open role is looked at again after this long
   linkedin_per_run: 120     # LinkedIn pushes back, so the rest wait for the next night (oldest first)
   naukri_per_run: 150       # asked first (about 12 minutes), so LinkedIn keeps the rest of the time
