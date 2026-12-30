@@ -253,7 +253,7 @@ live:
   after_days: 21            # only roles at least this old (none younger was closed in a sample of 24)
   recheck_days: 4           # an open role is looked at again after this long
   linkedin_per_run: 120     # LinkedIn pushes back, so the rest wait for the next night (oldest first)
-  naukri_per_run: 200
+  naukri_per_run: 150       # asked first (about 12 minutes), so LinkedIn keeps the rest of the time
   minutes: 25               # the nightly run gives the check at most this long
 
 # Company boards: read every current India job, however old, up to this many days.

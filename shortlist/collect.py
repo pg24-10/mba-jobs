@@ -451,7 +451,7 @@ def live_check(db, log=print, most=None, minutes=None, make=None):
     """Open older listed roles again on LinkedIn and Naukri and take off the ones whose posting
     has closed. A role is closed only when every LinkedIn and Naukri posting we know for it is
     closed; one open posting keeps it, and "could not tell" leaves it for another night.
-    Oldest first, never-checked first. Roles found only on Indeed, IIMjobs or a company board
+    Roles on Naukri first, then never-checked first, then oldest first. Roles found only on Indeed, IIMjobs or a company board
     are not looked at (those sites cannot tell us). `make` builds the site readers (tests)."""
     s = cfg()["live"]
     minutes = minutes or s["minutes"]
@@ -462,7 +462,10 @@ def live_check(db, log=print, most=None, minutes=None, make=None):
                  "shown": "is.true", "is_stale": "is.false", "written": "is.true"})
              if (r["posted_at"] or r["first_seen_at"]) <= until
              and (r["live_checked_at"] or "") < again]
-    roles.sort(key=lambda r: (r["live_checked_at"] or "", r["posted_at"] or r["first_seen_at"]))
+    # roles Naukri can answer for go first: it is quick, and LinkedIn's push-backs would
+    # otherwise use up the time before Naukri is asked at all
+    roles.sort(key=lambda r: (not any(i.startswith("naukri:") for i in r["source_ids"]),
+                              r["live_checked_at"] or "", r["posted_at"] or r["first_seen_at"]))
     make = make or {}
     tools, down = {}, set()
     left = {"linkedin": most or s["linkedin_per_run"], "naukri": most or s["naukri_per_run"]}
