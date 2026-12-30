@@ -441,7 +441,8 @@ def fill(db, log=print, most=None, minutes=None):
 
 
 def mark_stale(db, log=print):
-    n = db.rpc("sl_mark_stale", days=cfg()["stale_after_days"])
+    n = db.rpc("sl_mark_stale", days=cfg()["stale_after_days"],
+               linkedin_days=cfg().get("stale_after_days_linkedin"))
     log(f"  {n} roles not seen lately marked stale")
     return n
 

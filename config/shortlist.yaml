@@ -221,8 +221,10 @@ from_function:
 # Functions a rule turns away.
 never_functions: [technology]
 
-# Roles not seen for this many days stop showing.
+# Roles not seen for this many days stop showing. Roles found on LinkedIn alone get longer:
+# the company search there looks back a week and reaches each company about once a week.
 stale_after_days: 7
+stale_after_days_linkedin: 14
 
 # Roles posted longer ago than this stop showing. The database enforces it (migration 018,
 # sl_open); the number here keeps the checker and the fill step from working on roles past it.
