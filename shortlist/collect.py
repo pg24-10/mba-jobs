@@ -461,7 +461,8 @@ def live_check(db, log=print, most=None, minutes=None, make=None):
                  "select": "id,source_ids,posted_at,first_seen_at,live_checked_at",
                  "shown": "is.true", "is_stale": "is.false", "written": "is.true"})
              if (r["posted_at"] or r["first_seen_at"]) <= until
-             and (r["live_checked_at"] or "") < again]
+             and (r["live_checked_at"] or "") < again
+             and any(i.startswith(("naukri:", "linkedin:")) for i in r["source_ids"])]
     # roles Naukri can answer for go first: it is quick, and LinkedIn's push-backs would
     # otherwise use up the time before Naukri is asked at all
     roles.sort(key=lambda r: (not any(i.startswith("naukri:") for i in r["source_ids"]),
